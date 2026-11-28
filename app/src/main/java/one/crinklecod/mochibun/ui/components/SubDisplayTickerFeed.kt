@@ -516,14 +516,17 @@ fun rememberSubDisplayFeed(unreadCount: Int, greeting: String): String {
     val media by MediaSessionTracker.mediaState.collectAsState()
     val memoSlots by PreferencesManager.quickMemoSlots.collectAsState()
     val pinnedSlot by PreferencesManager.pinnedQuickMemoSlot.collectAsState()
+    val memoDisplayMode by PreferencesManager.quickMemoDisplayMode.collectAsState()
     val battery = rememberBatterySnapshot()
     val nextAlarm = rememberNextAlarmLabel()
     val stepsToday = rememberStepsToday()
     val day = rememberDayStamp()
 
     val fortune = remember(day.year, day.dayOfYear) { dailyFortuneLabel(day.year, day.dayOfYear) }
-    // Pinned slot first, else the first non-blank slot; all blank = no memo segment
-    val memo = remember(memoSlots, pinnedSlot) { PreferencesManager.tickerQuickMemo(memoSlots, pinnedSlot) }
+    // Pinned slot first, else the first non-blank slot; suppressed when memo is pinned to the Post-It widget
+    val memo = remember(memoSlots, pinnedSlot, memoDisplayMode) {
+        PreferencesManager.tickerQuickMemo(memoSlots, pinnedSlot, memoDisplayMode)
+    }
     return remember(
         greeting, media.isPlaying, media.artist, media.title, unreadCount, battery, fortune,
         memo, nextAlarm, stepsToday

@@ -70,6 +70,7 @@ import one.crinklecod.mochibun.core.widget.WidgetTargetNavigator
 import one.crinklecod.mochibun.core.util.findActivity
 import one.crinklecod.mochibun.core.util.loadDownsampledPhotoBitmap
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
+import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
 import one.crinklecod.mochibun.data.repository.WidgetRepository
 import one.crinklecod.mochibun.data.repository.currentCardBorderState
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
@@ -169,13 +170,14 @@ fun WidgetPage(
     val photoFrameStyle by PreferencesManager.photoFrameStyle.collectAsState()
     val photoFrameLabel by PreferencesManager.photoFrameLabel.collectAsState()
 
-    // Sticky Note: mirrors the Quick Memo the Home ticker shows, else its own short note
+    // Sticky Note: mirrors the Quick Memo slot (always synced in WIDGET mode even if empty)
     val isStickyNoteEnabled by WidgetRepository.stickyNoteEnabled.collectAsState()
     val stickyNoteOwnText by WidgetRepository.stickyNoteText.collectAsState()
     val quickMemoSlots by PreferencesManager.quickMemoSlots.collectAsState()
     val pinnedQuickMemoSlot by PreferencesManager.pinnedQuickMemoSlot.collectAsState()
-    val stickyNoteMemoSlot = remember(quickMemoSlots, pinnedQuickMemoSlot) {
-        WidgetRepository.stickyNoteSource(quickMemoSlots, pinnedQuickMemoSlot)
+    val quickMemoDisplayMode by PreferencesManager.quickMemoDisplayMode.collectAsState()
+    val stickyNoteMemoSlot = remember(quickMemoDisplayMode, quickMemoSlots, pinnedQuickMemoSlot) {
+        WidgetRepository.syncedMemoSlot(quickMemoDisplayMode, quickMemoSlots, pinnedQuickMemoSlot)
     }
     val stickyNoteText = stickyNoteMemoSlot?.let { quickMemoSlots.getOrNull(it - 1) } ?: stickyNoteOwnText
     val customPresets by WidgetRepository.customPresets.collectAsState()
@@ -1901,8 +1903,13 @@ fun WidgetPage(
                     onRemove = {
                         leaveArrange()
                         when {
-                            // Hiding keeps its spot and text, so adding it back restores both
-                            isStickyNote -> WidgetRepository.setStickyNoteEnabled(context, false)
+                            // Hiding keeps its spot and text; revert WIDGET mode to TICKER so state stays consistent
+                            isStickyNote -> {
+                                WidgetRepository.setStickyNoteEnabled(context, false)
+                                if (quickMemoDisplayMode == QuickMemoDisplayMode.WIDGET) {
+                                    PreferencesManager.setQuickMemoDisplayMode(context, QuickMemoDisplayMode.TICKER)
+                                }
+                            }
                             stickerKind != null -> removeSticker(key)
                             else -> id?.let { removeWidget(it) }
                         }

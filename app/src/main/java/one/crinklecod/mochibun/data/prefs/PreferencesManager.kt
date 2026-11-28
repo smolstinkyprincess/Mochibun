@@ -41,6 +41,21 @@ enum class HomeMascotSize(val id: String, val label: String, val sizeDp: Int) {
 }
 
 /**
+ * Destination where Quick Memo (`#` hold on Home) is surfaced.
+ */
+enum class QuickMemoDisplayMode(val id: String, val label: String) {
+    TICKER("ticker", "Ticker Strip"),
+    WIDGET("widget", "Post-It Widget");
+
+    companion object {
+        fun fromId(id: String?): QuickMemoDisplayMode =
+            entries.firstOrNull { it.id == id } ?: TICKER
+    }
+
+    fun toggled(): QuickMemoDisplayMode = if (this == TICKER) WIDGET else TICKER
+}
+
+/**
  * Today's step count from the cumulative-since-boot `TYPE_STEP_COUNTER` sensor.
  *
  * @param day day stamp (`year * 1000 + dayOfYear`) the state belongs to
@@ -262,6 +277,8 @@ object PreferencesManager {
     const val QUICK_MEMO_SLOT_COUNT = 5
     const val KEY_QUICK_MEMO_PINNED_SLOT = "pref_quick_memo_pinned_slot"
     const val KEY_QUICK_MEMO_LAST_OPENED_SLOT = "pref_quick_memo_last_opened_slot"
+    const val KEY_QUICK_MEMO_DISPLAY_MODE = "pref_quick_memo_display_mode"
+    val DEFAULT_QUICK_MEMO_DISPLAY_MODE = QuickMemoDisplayMode.TICKER.id
     /** Pinned Quick Snippets for the `#`-hold Clips & Snippets wheel (JSON string array). */
     const val KEY_QUICK_SNIPPETS = "pref_quick_snippets"
     const val QUICK_SNIPPET_MAX_COUNT = 6
@@ -396,6 +413,10 @@ object PreferencesManager {
     val lastOpenedQuickMemoSlot: StateFlow<Int>
         get() = QuickMemoPrefs.lastOpenedSlot
 
+    /** Destination where Quick Memo is shown (Ticker Strip or Post-It Widget). */
+    val quickMemoDisplayMode: StateFlow<QuickMemoDisplayMode>
+        get() = QuickMemoPrefs.displayMode
+
     /** Pinned Quick Snippets (Clips & Snippets wheel), at most [QUICK_SNIPPET_MAX_COUNT]. */
     val quickSnippets: StateFlow<List<String>>
         get() = QuickSnippetPrefs.snippets
@@ -525,9 +546,22 @@ object PreferencesManager {
     fun setLastOpenedQuickMemoSlot(context: Context, slot: Int) =
         QuickMemoPrefs.setLastOpenedSlot(context, slot)
 
-    /** Memo shown in the ticker: pinned slot, else first non-blank slot, else null. */
-    fun tickerQuickMemo(slots: List<String>, pinnedSlot: Int): String? =
-        QuickMemoPrefs.tickerMemo(slots, pinnedSlot)
+    fun getQuickMemoDisplayMode(context: Context? = null): QuickMemoDisplayMode =
+        QuickMemoPrefs.displayMode.value
+
+    fun setQuickMemoDisplayMode(context: Context, mode: QuickMemoDisplayMode) {
+        QuickMemoPrefs.setDisplayMode(context, mode)
+        if (mode == QuickMemoDisplayMode.WIDGET) {
+            one.crinklecod.mochibun.data.repository.WidgetRepository.setStickyNoteEnabled(context, true)
+        }
+    }
+
+    /** Memo shown in the ticker: pinned slot, else first non-blank slot, else null (or null in WIDGET mode). */
+    fun tickerQuickMemo(
+        slots: List<String>,
+        pinnedSlot: Int,
+        displayMode: QuickMemoDisplayMode = QuickMemoDisplayMode.TICKER
+    ): String? = QuickMemoPrefs.tickerMemo(slots, pinnedSlot, displayMode)
 
     fun getDailyStepState(context: Context): DailyStepState? =
         HomeContentPrefs.getDailyStepState(context)

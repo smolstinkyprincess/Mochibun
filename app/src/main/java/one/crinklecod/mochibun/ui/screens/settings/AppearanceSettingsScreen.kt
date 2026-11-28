@@ -126,7 +126,8 @@ internal enum class AppearanceTypographyBordersRowId(val id: String) {
 internal enum class AppearanceGreetingTickerRowId(val id: String) {
     NAME("name"),
     SUB_DISPLAY_TICKER("sub_display_ticker"),
-    SUB_DISPLAY_STYLE("sub_display_style")
+    SUB_DISPLAY_STYLE("sub_display_style"),
+    QUICK_MEMO_PIN("quick_memo_pin")
 }
 
 internal enum class AppearanceWallpaperDecoRowId(val id: String) {
@@ -182,6 +183,7 @@ internal fun appearanceGreetingTickerRows(
     add(AppearanceGreetingTickerRowId.NAME)
     add(AppearanceGreetingTickerRowId.SUB_DISPLAY_TICKER)
     if (isSubDisplayTickerEnabled) add(AppearanceGreetingTickerRowId.SUB_DISPLAY_STYLE)
+    add(AppearanceGreetingTickerRowId.QUICK_MEMO_PIN)
 }
 
 internal fun appearanceGreetingTickerRowIds(
@@ -1317,6 +1319,7 @@ internal fun AppearanceGreetingTickerSettingsScreen(
     var tempNameInput by remember { mutableStateOf(customName) }
     val isSubDisplayTickerEnabled by PreferencesManager.isSubDisplayTickerEnabled.collectAsState()
     val isSubDisplayTickerDark by PreferencesManager.isSubDisplayTickerDark.collectAsState()
+    val quickMemoDisplayMode by PreferencesManager.quickMemoDisplayMode.collectAsState()
 
     val rows = remember(isSubDisplayTickerEnabled) {
         appearanceGreetingTickerRows(isSubDisplayTickerEnabled)
@@ -1364,6 +1367,8 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                 PreferencesManager.setSubDisplayTickerEnabled(context, !isSubDisplayTickerEnabled)
             AppearanceGreetingTickerRowId.SUB_DISPLAY_STYLE ->
                 PreferencesManager.setSubDisplayTickerDark(context, !isSubDisplayTickerDark)
+            AppearanceGreetingTickerRowId.QUICK_MEMO_PIN ->
+                PreferencesManager.setQuickMemoDisplayMode(context, quickMemoDisplayMode.toggled())
         }
     }
 
@@ -1420,11 +1425,16 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                 }
                 if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || native.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     if (event.type == KeyEventType.KeyDown) {
-                        if (rows.getOrNull(focusedIndex) == AppearanceGreetingTickerRowId.SUB_DISPLAY_STYLE) {
-                            PreferencesManager.setSubDisplayTickerDark(context, !isSubDisplayTickerDark)
-                            SoundEffectManager.play(context, SoundEffect.NAV)
-                        } else {
-                            stepIndex(if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                        when (rows.getOrNull(focusedIndex)) {
+                            AppearanceGreetingTickerRowId.SUB_DISPLAY_STYLE -> {
+                                PreferencesManager.setSubDisplayTickerDark(context, !isSubDisplayTickerDark)
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                            }
+                            AppearanceGreetingTickerRowId.QUICK_MEMO_PIN -> {
+                                PreferencesManager.setQuickMemoDisplayMode(context, quickMemoDisplayMode.toggled())
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                            }
+                            else -> stepIndex(if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -1468,6 +1478,20 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                             onIncrement = { PreferencesManager.setSubDisplayTickerDark(context, !isSubDisplayTickerDark) }
                         )
                     }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SettingsStepperRow(
+                        title = "Quick Memo Pin",
+                        subtitle = "Where # Quick Memo appears: Home ticker or Widgets Post-It",
+                        valueDisplay = quickMemoDisplayMode.label,
+                        isFocused = isRowFocused(AppearanceGreetingTickerRowId.QUICK_MEMO_PIN),
+                        jumpNumber = jumpNumber(AppearanceGreetingTickerRowId.QUICK_MEMO_PIN),
+                        onDecrement = {
+                            PreferencesManager.setQuickMemoDisplayMode(context, quickMemoDisplayMode.toggled())
+                        },
+                        onIncrement = {
+                            PreferencesManager.setQuickMemoDisplayMode(context, quickMemoDisplayMode.toggled())
+                        }
+                    )
                 }
             }
         }

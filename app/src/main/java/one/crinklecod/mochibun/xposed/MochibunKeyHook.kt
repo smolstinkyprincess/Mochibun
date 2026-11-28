@@ -80,9 +80,10 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         @Volatile
         var isMediaVolumeLockEnabled: Boolean = false
 
-        // True while we own the current volume key press, so its ACTION_UP is swallowed too
-        @Volatile
-        private var isVolumePressRoutedToMedia: Boolean = false
+        // Separate per-key trackers so screen-off (beforeQueueing) and interactive
+        // (beforeDispatching) volume presses never collide and Vol Up/Down stay independent.
+        private val screenOffVolumeTracker = VolumeKeyHoldTracker()
+        private val dispatchVolumeTracker = VolumeKeyHoldTracker()
 
         @Volatile
         private var appStateReceiverRegistered = false
@@ -157,9 +158,12 @@ class MochibunKeyHook : IXposedHookLoadPackage {
     }
 
     private fun hookPhoneWindowManager(classLoader: ClassLoader) {
-        XposedHelpers.findAndHookMethod(
+        val pwmClass = XposedHelpers.findClass(
             "com.android.server.policy.PhoneWindowManager",
-            classLoader,
+            classLoader
+        )
+        XposedHelpers.findAndHookMethod(
+            pwmClass,
             "interceptKeyBeforeQueueing",
             KeyEvent::class.java,
             Int::class.javaPrimitiveType,
@@ -169,6 +173,21 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                         handleInterceptKey(param)
                     } catch (t: Throwable) {
                         XposedBridge.log("$TAG: Error in interceptKeyBeforeQueueing: ${t.message}")
+                    }
+                }
+            }
+        )
+        XposedBridge.hookAllMethods(
+            pwmClass,
+            "interceptKeyBeforeDispatching",
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val method = param.method as? java.lang.reflect.Method ?: return
+                    if (!MediaVolumeHookPolicy.isInterceptKeyBeforeDispatchingMethod(method)) return
+                    try {
+                        handleInterceptKeyBeforeDispatching(param)
+                    } catch (t: Throwable) {
+                        XposedBridge.log("$TAG: Error in interceptKeyBeforeDispatching: ${t.message}")
                     }
                 }
             }
@@ -278,10 +297,13 @@ class MochibunKeyHook : IXposedHookLoadPackage {
             }
         }
 
-        // 4. Media Volume Lock: route the volume rocker to STREAM_MUSIC instead of the ringer
+        // 4. Media Volume Lock (screen-off only): interactive volume presses flow through
+        // PhoneWindowManager's chord detector and are handled post-chord in interceptKeyBeforeDispatching.
         if (MochibunSystemActions.mediaVolumeDirection(keyCode) != null) {
             val policyFlags = param.args[1] as? Int ?: 0
-            if (handleMediaVolumeKey(phoneWindowManager, context, event, policyFlags)) {
+            if (MediaVolumeHookPolicy.shouldHandleInBeforeQueueing(policyFlags) &&
+                handleMediaVolumeKeyBeforeQueueing(context, event)
+            ) {
                 param.result = 0
                 return
             }
@@ -523,70 +545,90 @@ class MochibunKeyHook : IXposedHookLoadPackage {
     }
 
     /**
-     * Media Volume Lock: steps STREAM_MUSIC on volume key down/repeat and reports whether the key
-     * should be swallowed. Returns false (stock handling) when the lock is off or a call is active.
-     *
-     * On the owned path, forwards events to PhoneWindowManager.mKeyCombinationManager.interceptKey
-     * so hardware chords (e.g. POWER + VOLUME_DOWN screenshot) still trigger normally.
+     * Screen-off Media Volume Lock in interceptKeyBeforeQueueing (interactive presses are
+     * deferred to [handleInterceptKeyBeforeDispatching] so Vol+Power/End chords work untouched).
      */
-    private fun handleMediaVolumeKey(
-        phoneWindowManager: Any,
+    private fun handleMediaVolumeKeyBeforeQueueing(
         context: Context?,
-        event: KeyEvent,
-        policyFlags: Int
+        event: KeyEvent
     ): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) {
-            // Swallow the release (or any follow-up non-down event) only if we owned the press
-            val owned = isVolumePressRoutedToMedia
-            if (event.action == KeyEvent.ACTION_UP) {
-                isVolumePressRoutedToMedia = false
-            }
-            if (owned) {
-                KeyCombinationBridge.interceptKey(phoneWindowManager, event, policyFlags) { t ->
-                    XposedBridge.log("$TAG: KeyCombinationManager check failed: ${t.message}")
-                }
-            }
-            return owned
-        }
-
-        if (event.repeatCount == 0) isVolumePressRoutedToMedia = false
-        if (!isMediaVolumeLockEnabled || context == null) return false
-        // A repeat of a press we didn't take (e.g. lock toggled mid-hold) stays with stock handling
-        if (event.repeatCount > 0 && !isVolumePressRoutedToMedia) return false
-
         val direction = MochibunSystemActions.mediaVolumeDirection(event.keyCode) ?: return false
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val audioManager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return false
-        if (!MochibunSystemActions.shouldRouteVolumeToMedia(audioManager.mode)) return false
+        val decision = MediaVolumeHookPolicy.evaluate(
+            action = event.action,
+            keyCode = event.keyCode,
+            repeatCount = event.repeatCount,
+            downTime = event.downTime,
+            originalResult = 0L,
+            lockEnabled = isMediaVolumeLockEnabled,
+            audioMode = audioManager.mode,
+            tracker = screenOffVolumeTracker
+        )
+        return applyMediaVolumeDecision(decision, audioManager, event.keyCode, direction, screenOffVolumeTracker)
+    }
 
-        val chordConsumed = KeyCombinationBridge.interceptKey(
-            phoneWindowManager,
-            event,
-            policyFlags
-        ) { t ->
-            XposedBridge.log("$TAG: KeyCombinationManager check failed: ${t.message}")
-        }
-        if (chordConsumed) {
-            // A hardware chord (e.g. POWER + VOLUME_DOWN) matched; let it consume the key
-            isVolumePressRoutedToMedia = true
-            return true
-        }
+    /**
+     * Post-chord interactive Media Volume Lock in PhoneWindowManager.interceptKeyBeforeDispatching.
+     * Runs after Android 12 / OEM KeyCombinationManager & SingleKeyGestureDetector have evaluated
+     * hardware chords (such as Vol Down + End/Power screenshot): if stock delayed (> 0ms) or
+     * consumed (-1L) the event, we leave it untouched; only when stock returns 0L (dispatch to app)
+     * do we step STREAM_MUSIC and return -1L to prevent double-stepping.
+     */
+    private fun handleInterceptKeyBeforeDispatching(param: XC_MethodHook.MethodHookParam) {
+        val event = param.args[1] as? KeyEvent ?: return
+        val direction = MochibunSystemActions.mediaVolumeDirection(event.keyCode) ?: return
+        val originalResult = (param.result as? Number)?.toLong() ?: return
 
-        val token = Binder.clearCallingIdentity()
-        try {
-            audioManager.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                direction,
-                AudioManager.FLAG_SHOW_UI
-            )
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG: Media Volume Lock adjust failed: ${t.message}")
-            return false
-        } finally {
-            Binder.restoreCallingIdentity(token)
+        val phoneWindowManager = param.thisObject
+        val context = XposedHelpers.getObjectField(phoneWindowManager, "mContext") as? Context
+        if (context != null && !hookStatusInitialized) initializeHookStatus(context)
+        if (!isHookEnabled()) return
+        if (context != null) ensureAppStateReceiver(context)
+
+        val audioManager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return
+        val decision = MediaVolumeHookPolicy.evaluate(
+            action = event.action,
+            keyCode = event.keyCode,
+            repeatCount = event.repeatCount,
+            downTime = event.downTime,
+            originalResult = originalResult,
+            lockEnabled = isMediaVolumeLockEnabled,
+            audioMode = audioManager.mode,
+            tracker = dispatchVolumeTracker
+        )
+        if (applyMediaVolumeDecision(decision, audioManager, event.keyCode, direction, dispatchVolumeTracker)) {
+            param.result = -1L
         }
-        isVolumePressRoutedToMedia = true
-        return true
+    }
+
+    private fun applyMediaVolumeDecision(
+        decision: MediaVolumeHookPolicy.Decision,
+        audioManager: AudioManager,
+        keyCode: Int,
+        direction: Int,
+        tracker: VolumeKeyHoldTracker
+    ): Boolean = when (decision) {
+        MediaVolumeHookPolicy.Decision.PASS_THROUGH -> false
+        MediaVolumeHookPolicy.Decision.CONSUME_ONLY -> true
+        MediaVolumeHookPolicy.Decision.ADJUST_AND_CONSUME -> {
+            val token = Binder.clearCallingIdentity()
+            try {
+                audioManager.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    direction,
+                    AudioManager.FLAG_SHOW_UI
+                )
+                true
+            } catch (t: Throwable) {
+                tracker.clearKey(keyCode)
+                XposedBridge.log("$TAG: Media Volume Lock adjust failed: ${t.message}")
+                false
+            } finally {
+                Binder.restoreCallingIdentity(token)
+            }
+        }
     }
 
     private fun forwardCursorKey(context: Context?, event: KeyEvent, cursorKeyCode: Int) {
@@ -806,89 +848,118 @@ class MochibunKeyHook : IXposedHookLoadPackage {
 }
 
 /**
- * Reflection bridge to Android 12+ PhoneWindowManager.mKeyCombinationManager.interceptKey.
- * Kept independent of Xposed classes so it can be verified in JVM unit tests.
+ * Per-key ownership tracker for volume presses handled by Media Volume Lock.
+ * Tracks KEYCODE_VOLUME_UP and KEYCODE_VOLUME_DOWN independently by event downTime so
+ * simultaneous chord presses (Vol Up + Vol Down) or rapid alternating presses stay isolated.
  */
-internal object KeyCombinationBridge {
+internal class VolumeKeyHoldTracker {
+    @Volatile
+    private var volUpDownTime: Long = NO_DOWN_TIME
+
+    @Volatile
+    private var volDownDownTime: Long = NO_DOWN_TIME
+
+    fun markOwned(keyCode: Int, downTime: Long) {
+        when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> volUpDownTime = downTime
+            KeyEvent.KEYCODE_VOLUME_DOWN -> volDownDownTime = downTime
+        }
+    }
+
+    fun isOwned(keyCode: Int, downTime: Long): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_VOLUME_UP -> volUpDownTime != NO_DOWN_TIME && volUpDownTime == downTime
+        KeyEvent.KEYCODE_VOLUME_DOWN -> volDownDownTime != NO_DOWN_TIME && volDownDownTime == downTime
+        else -> false
+    }
+
+    fun clear(keyCode: Int, downTime: Long): Boolean {
+        val wasOwned = isOwned(keyCode, downTime)
+        if (wasOwned) clearKey(keyCode)
+        return wasOwned
+    }
+
+    fun clearKey(keyCode: Int) {
+        when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> volUpDownTime = NO_DOWN_TIME
+            KeyEvent.KEYCODE_VOLUME_DOWN -> volDownDownTime = NO_DOWN_TIME
+        }
+    }
+
+    companion object {
+        const val NO_DOWN_TIME = -1L
+    }
+}
+
+/**
+ * Pure policy decisions for Media Volume Lock across interceptKeyBeforeQueueing (screen-off)
+ * and interceptKeyBeforeDispatching (interactive post-chord). Kept Xposed-free for JVM unit tests.
+ */
+internal object MediaVolumeHookPolicy {
     internal const val FLAG_INTERACTIVE = 0x20000000
 
-    @Volatile
-    private var cachedOwner: Any? = null
-
-    @Volatile
-    private var cachedManager: Any? = null
-
-    @Volatile
-    private var cachedInterceptKeyMethod: java.lang.reflect.Method? = null
-
-    internal fun isInteractive(policyFlags: Int): Boolean = (policyFlags and FLAG_INTERACTIVE) != 0
-
-    internal fun interceptKey(
-        phoneWindowManager: Any,
-        event: KeyEvent,
-        policyFlags: Int,
-        onError: ((Throwable) -> Unit)? = null
-    ): Boolean {
-        if (phoneWindowManager !== cachedOwner) {
-            synchronized(this) {
-                if (phoneWindowManager !== cachedOwner) {
-                    var manager: Any?
-                    var method: java.lang.reflect.Method? = null
-                    try {
-                        val field = findKeyCombinationManagerField(phoneWindowManager.javaClass)
-                        field.isAccessible = true
-                        manager = field.get(phoneWindowManager)
-                        if (manager != null) {
-                            method = findInterceptKeyMethod(manager.javaClass)
-                            method.isAccessible = true
-                        }
-                    } catch (t: Throwable) {
-                        manager = null
-                        method = null
-                        onError?.invoke(t)
-                    }
-                    cachedManager = manager
-                    cachedInterceptKeyMethod = method
-                    cachedOwner = phoneWindowManager
-                }
-            }
-        }
-
-        val manager = cachedManager ?: return false
-        val method = cachedInterceptKeyMethod ?: return false
-        return try {
-            (method.invoke(manager, event, isInteractive(policyFlags)) as? Boolean) == true
-        } catch (t: Throwable) {
-            onError?.invoke(t)
-            false
-        }
+    enum class Decision {
+        PASS_THROUGH,
+        CONSUME_ONLY,
+        ADJUST_AND_CONSUME
     }
 
-    private fun findKeyCombinationManagerField(clazz: Class<*>): java.lang.reflect.Field {
-        var current: Class<*>? = clazz
-        while (current != null) {
-            try {
-                return current.getDeclaredField("mKeyCombinationManager")
-            } catch (_: NoSuchFieldException) {
-                current = current.superclass
-            }
-        }
-        throw NoSuchFieldException("mKeyCombinationManager")
+    fun isInteractive(policyFlags: Int): Boolean = (policyFlags and FLAG_INTERACTIVE) != 0
+
+    fun shouldHandleInBeforeQueueing(policyFlags: Int): Boolean = !isInteractive(policyFlags)
+
+    fun isInterceptKeyBeforeDispatchingMethod(method: java.lang.reflect.Method): Boolean {
+        if (method.name != "interceptKeyBeforeDispatching") return false
+        val types = method.parameterTypes
+        return types.size == 3 &&
+            (types[0].name == "android.os.IBinder" || types[0].simpleName == "WindowState") &&
+            types[1] == KeyEvent::class.java &&
+            types[2] == Int::class.javaPrimitiveType
     }
 
-    private fun findInterceptKeyMethod(clazz: Class<*>): java.lang.reflect.Method {
-        var current: Class<*>? = clazz
-        while (current != null) {
-            try {
-                return current.getDeclaredMethod(
-                    "interceptKey",
-                    KeyEvent::class.java,
-                    Boolean::class.javaPrimitiveType!!
-                )
-            } catch (_: NoSuchMethodException) {
-                current = current.superclass
+    fun evaluate(
+        action: Int,
+        keyCode: Int,
+        repeatCount: Int,
+        downTime: Long,
+        originalResult: Long,
+        lockEnabled: Boolean,
+        audioMode: Int,
+        tracker: VolumeKeyHoldTracker
+    ): Decision {
+        if (MochibunSystemActions.mediaVolumeDirection(keyCode) == null) {
+            return Decision.PASS_THROUGH
+        }
+
+        if (action != KeyEvent.ACTION_DOWN) {
+            val owned = if (action == KeyEvent.ACTION_UP) {
+                tracker.clear(keyCode, downTime)
+            } else {
+                tracker.isOwned(keyCode, downTime)
+            }
+            return if (originalResult == 0L && owned) {
+                Decision.CONSUME_ONLY
+            } else {
+                Decision.PASS_THROUGH
             }
         }
-        throw NoSuchMethodException("interceptKey")
+
+        // Stock is delaying (> 0ms) for a chord window or already consumed (-1L) as part of a chord.
+        if (originalResult != 0L) return Decision.PASS_THROUGH
+
+        if (!lockEnabled || !MochibunSystemActions.shouldRouteVolumeToMedia(audioMode)) {
+            if (repeatCount == 0) tracker.clearKey(keyCode)
+            return Decision.PASS_THROUGH
+        }
+
+        if (repeatCount == 0) {
+            tracker.markOwned(keyCode, downTime)
+            return Decision.ADJUST_AND_CONSUME
+        }
+
+        return if (tracker.isOwned(keyCode, downTime)) {
+            Decision.ADJUST_AND_CONSUME
+        } else {
+            Decision.PASS_THROUGH
+        }
     }
 }

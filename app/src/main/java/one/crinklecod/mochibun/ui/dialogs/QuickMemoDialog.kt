@@ -57,6 +57,8 @@ import one.crinklecod.mochibun.core.haptic.HapticManager
 import one.crinklecod.mochibun.core.sound.SoundEffect
 import one.crinklecod.mochibun.core.sound.SoundEffectManager
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
+import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
+import one.crinklecod.mochibun.data.repository.WidgetRepository
 import one.crinklecod.mochibun.ui.components.KeitaiLaceContainer
 import one.crinklecod.mochibun.ui.components.MochibunSectionHeader
 import one.crinklecod.mochibun.ui.components.limitTextLength
@@ -67,10 +69,11 @@ import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
 import one.crinklecod.mochibun.ui.theme.cardBorderColor
 import one.crinklecod.mochibun.ui.theme.unfocusedCardBgColor
 
-// Focus zones: slot bar on top, memo text field, bottom row (Clear / Done)
+// Focus zones: slot bar on top, memo text field, destination toggle, bottom row (Clear / Done)
 private const val ZONE_SLOTS = -1
 private const val ZONE_TEXT = 0
-private const val ZONE_BUTTONS = 1
+private const val ZONE_DESTINATION = 1
+private const val ZONE_BUTTONS = 2
 private const val BUTTON_CLEAR = 0
 private const val BUTTON_DONE = 1
 
@@ -98,6 +101,7 @@ fun QuickMemoDialog(
     val slotCount = PreferencesManager.QUICK_MEMO_SLOT_COUNT
     val savedSlots by PreferencesManager.quickMemoSlots.collectAsState()
     val pinnedSlot by PreferencesManager.pinnedQuickMemoSlot.collectAsState()
+    val displayMode by PreferencesManager.quickMemoDisplayMode.collectAsState()
     var slot by remember {
         mutableIntStateOf(PreferencesManager.lastOpenedQuickMemoSlot.value.coerceIn(1, slotCount))
     }
@@ -165,6 +169,9 @@ fun QuickMemoDialog(
     val saveAndDismiss: () -> Unit = {
         keyboardController?.hide()
         PreferencesManager.setQuickMemoSlotText(context, slot, memoValue.text)
+        if (displayMode == QuickMemoDisplayMode.WIDGET && memoValue.text.isNotBlank()) {
+            WidgetRepository.setStickyNoteEnabled(context, true)
+        }
         onDismiss()
     }
     val clearMemo: () -> Unit = {
@@ -173,9 +180,22 @@ fun QuickMemoDialog(
         focusZone = ZONE_TEXT
     }
 
+    fun selectDisplayMode(target: QuickMemoDisplayMode) {
+        if (target == displayMode) {
+            HapticManager.performBoundaryHaptic(context)
+            return
+        }
+        PreferencesManager.setQuickMemoDisplayMode(context, target)
+        SoundEffectManager.play(context, SoundEffect.SELECT)
+    }
+
     fun activateFocused() {
         when (focusZone) {
             ZONE_SLOTS -> pinSlot()
+            ZONE_DESTINATION -> {
+                PreferencesManager.setQuickMemoDisplayMode(context, displayMode.toggled())
+                SoundEffectManager.play(context, SoundEffect.SELECT)
+            }
             ZONE_BUTTONS -> {
                 SoundEffectManager.play(context, SoundEffect.SELECT)
                 if (buttonCol == BUTTON_CLEAR) clearMemo() else saveAndDismiss()
@@ -221,7 +241,11 @@ fun QuickMemoDialog(
                                 focusZone = ZONE_SLOTS
                                 return@onPreviewKeyEvent true
                             }
-                            KeyEvent.KEYCODE_DPAD_DOWN,
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                                focusZone = ZONE_DESTINATION
+                                return@onPreviewKeyEvent true
+                            }
                             KeyEvent.KEYCODE_ENTER,
                             KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                                 SoundEffectManager.play(context, SoundEffect.NAV)
@@ -286,25 +310,36 @@ fun QuickMemoDialog(
 
                 when (native.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        focusZone = ZONE_TEXT
+                        focusZone = if (focusZone == ZONE_BUTTONS) ZONE_DESTINATION else ZONE_TEXT
                         SoundEffectManager.play(context, SoundEffect.NAV)
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        HapticManager.performBoundaryHaptic(context)
+                        if (focusZone == ZONE_DESTINATION) {
+                            focusZone = ZONE_BUTTONS
+                            SoundEffectManager.play(context, SoundEffect.NAV)
+                        } else {
+                            HapticManager.performBoundaryHaptic(context)
+                        }
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (focusZone == ZONE_BUTTONS && buttonCol != BUTTON_CLEAR) {
-                            buttonCol = BUTTON_CLEAR
-                            SoundEffectManager.play(context, SoundEffect.NAV)
+                        when (focusZone) {
+                            ZONE_DESTINATION -> selectDisplayMode(QuickMemoDisplayMode.TICKER)
+                            ZONE_BUTTONS -> if (buttonCol != BUTTON_CLEAR) {
+                                buttonCol = BUTTON_CLEAR
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                            }
                         }
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (focusZone == ZONE_BUTTONS && buttonCol != BUTTON_DONE) {
-                            buttonCol = BUTTON_DONE
-                            SoundEffectManager.play(context, SoundEffect.NAV)
+                        when (focusZone) {
+                            ZONE_DESTINATION -> selectDisplayMode(QuickMemoDisplayMode.WIDGET)
+                            ZONE_BUTTONS -> if (buttonCol != BUTTON_DONE) {
+                                buttonCol = BUTTON_DONE
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                            }
                         }
                         true
                     }
@@ -383,10 +418,10 @@ fun QuickMemoDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (focusZone == ZONE_SLOTS) {
-                            "Center: Pin ★ • Back: Close"
-                        } else {
-                            "↑ slots • Back: Close"
+                        text = when (focusZone) {
+                            ZONE_SLOTS -> "Center: Pin ★ • Back: Close"
+                            ZONE_DESTINATION -> "←/→ Pin target • Back: Close"
+                            else -> "↑ slots • ↓ pin • Back: Close"
                         },
                         color = theme.cardTextColor.copy(alpha = 0.75f),
                         fontSize = 10.sp,
@@ -401,6 +436,19 @@ fun QuickMemoDialog(
                 }
 
                 Spacer(Modifier.height(6.dp))
+
+                QuickMemoDestinationBar(
+                    mode = displayMode,
+                    barFocused = focusZone == ZONE_DESTINATION,
+                    onSelect = { target ->
+                        if (target != displayMode) {
+                            PreferencesManager.setQuickMemoDisplayMode(context, target)
+                            SoundEffectManager.play(context, SoundEffect.SELECT)
+                        }
+                    }
+                )
+
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -534,6 +582,75 @@ private fun QuickMemoTextField(
             }
             .focusRequester(focusRequester)
     )
+}
+
+/**
+ * Compact `Pin: [ ✦ Ticker ] [ 📝 Widget ]` selector inside Quick Memo.
+ */
+@Composable
+private fun QuickMemoDestinationBar(
+    mode: QuickMemoDisplayMode,
+    barFocused: Boolean,
+    onSelect: (QuickMemoDisplayMode) -> Unit
+) {
+    val theme = LocalLauncherTheme.current
+    val shape = RoundedCornerShape(10.dp)
+    val fontFamily = LocalLauncherFontFamily.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { clip = false }
+    ) {
+        Text(
+            text = "Pin:",
+            color = theme.cardTextColor.copy(alpha = 0.85f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = fontFamily,
+            maxLines = 1,
+            softWrap = false
+        )
+        listOf(
+            QuickMemoDisplayMode.TICKER to "✦ Ticker",
+            QuickMemoDisplayMode.WIDGET to "📝 Widget"
+        ).forEach { (option, chipLabel) ->
+            val selected = mode == option
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(26.dp)
+                    .softGlowFocus(
+                        isSelected = barFocused && selected,
+                        cornerRadius = 10.dp,
+                        bringIntoView = false
+                    )
+                    .clip(shape)
+                    .background(
+                        if (selected) theme.appActionColor.copy(alpha = 0.35f) else theme.unfocusedCardBgColor.copy(alpha = 0.7f),
+                        shape
+                    )
+                    .border(
+                        if (selected) 1.5.dp else 1.dp,
+                        if (selected) theme.appActionColor else theme.cardBorderColor.copy(alpha = 0.55f),
+                        shape
+                    )
+                    .clickable { onSelect(option) }
+            ) {
+                Text(
+                    text = chipLabel,
+                    color = theme.fgTextColor,
+                    fontSize = 11.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    fontFamily = fontFamily,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
 }
 
 /** "n/140" counter; reads the length in its own scope so typing only recomposes this Text. */

@@ -190,6 +190,9 @@ internal class LauncherKeyHandler(
                 val isShadeOpen = isQuickSettingsExpanded || (context as? android.app.Activity)?.hasWindowFocus() == false
                 if (isShadeOpen) {
                     collapsePanels(context)
+                } else if (state.isPetPillFocused) {
+                    SoundEffectManager.play(context, SoundEffect.BACK)
+                    actions.closePetPill()
                 } else {
                     // Pressed again while already sitting on Home: opens the app drawer
                     SoundEffectManager.play(context, SoundEffect.SELECT)
@@ -256,10 +259,12 @@ internal class LauncherKeyHandler(
             }
         }
 
-        // Mochibunny's pet pill is a modal drawn inside Home (not a dialog window), so its keys
-        // come through here; everything else on Home stays blocked while it is open.
-        if (state.isPetPillOpen) {
+        // Mochibunny's pet pill steals keypad focus only while focus sits on Mochibunny; moving
+        // Up/Down off her hands keys back to Home while the pill's auto-close timer keeps running.
+        if (state.isPetPillFocused) {
             return handlePetPillKey(nativeEvent, state)
+        } else {
+            petPillCenterDown = false
         }
 
         // A focused text field gets typing keys for the IME; D-pad navigation is handled as usual
@@ -533,7 +538,26 @@ internal class LauncherKeyHandler(
                 return true
             }
 
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (isDown) {
+                    petPillCenterDown = false
+                    val favCount = state.favoriteItemCount.coerceAtLeast(state.favoriteItems.size)
+                    val direction = if (keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                    val target = nextHomeFocusArea(
+                        current = HOME_FOCUS_MASCOT,
+                        direction = direction,
+                        hasFavorites = favCount > 0
+                    )
+                    if (target != null) {
+                        SoundEffectManager.play(context, SoundEffect.NAV)
+                        actions.setHomeFocusArea(target)
+                    } else if (nativeEvent.repeatCount == 0) {
+                        performBoundaryHaptic(context)
+                    }
+                }
+                return true
+            }
+
             KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_6,
             KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_9,
             KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_POUND,
@@ -944,6 +968,9 @@ internal class LauncherKeyHandler(
             if (target != null) {
                 SoundEffectManager.play(context, SoundEffect.NAV)
                 actions.setHomeFocusArea(target)
+                if (state.isPetPillOpen && target == HOME_FOCUS_MASCOT) {
+                    actions.onPetPillInteraction()
+                }
             } else if (nativeEvent.repeatCount == 0) {
                 performBoundaryHaptic(context)
             }
@@ -1005,6 +1032,9 @@ internal class LauncherKeyHandler(
             if (target != null) {
                 SoundEffectManager.play(context, SoundEffect.NAV)
                 actions.setHomeFocusArea(target)
+                if (state.isPetPillOpen && target == HOME_FOCUS_MASCOT) {
+                    actions.onPetPillInteraction()
+                }
             } else if (nativeEvent.repeatCount == 0) {
                 // Past the drawer handle: open the app drawer
                 SoundEffectManager.play(context, SoundEffect.NAV)

@@ -70,8 +70,6 @@ sealed interface ActiveModal {
     data object IconPackSelection : ActiveModal
     data object HiddenApps : ActiveModal
     data object QuickMemo : ActiveModal
-    /** Mochibunny's Feed / Pet / Chat pill, drawn inside Home; LauncherKeyHandler routes its keys. */
-    data object PetPill : ActiveModal
 }
 
 /**
@@ -614,10 +612,6 @@ internal fun LauncherModalHost(
                 onApply = onApplyBundle,
                 onDismiss = onDismissBundle
             )
-        }
-
-        is ActiveModal.PetPill -> {
-            // Drawn inside HomeScreen, next to Mochibunny (not a dialog window)
         }
 
         null -> {

@@ -451,7 +451,12 @@ class SettingsHubStressContractTest {
                 hasCustomBorder = true
             ).size
         )
-        assertEquals(3, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = true).size)
+        assertEquals(4, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = true).size)
+        assertEquals(3, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false).size)
+        assertTrue(
+            appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false)
+                .contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceGreetingTickerRowId.QUICK_MEMO_PIN.id)
+        )
         assertEquals(7, appearanceWallpaperDecoRowIds(hasCustomWallpaper = true, hasCustomMascot = true).size)
         assertEquals(3, appearanceWidgetsCardsRowIds(isSystemMonitorEnabled = true).size)
 

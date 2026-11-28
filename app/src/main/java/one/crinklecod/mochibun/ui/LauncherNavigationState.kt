@@ -25,6 +25,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_MASCOT
 import one.crinklecod.mochibun.core.keypad.HomeTransitionTracker
 import one.crinklecod.mochibun.core.keypad.LauncherKeypadActions
 import one.crinklecod.mochibun.core.keypad.LauncherKeypadState
@@ -49,6 +50,9 @@ internal class LauncherNavigationState(
 ) {
     val activeModalState: MutableState<ActiveModal?> = mutableStateOf(null)
     var activeModal by activeModalState
+
+    val isPetPillOpenState: MutableState<Boolean> = mutableStateOf(false)
+    var isPetPillOpen by isPetPillOpenState
 
     val drawerOpenState: MutableState<Boolean> = mutableStateOf(false)
     var drawerOpen by drawerOpenState
@@ -89,9 +93,6 @@ internal class LauncherNavigationState(
     val anyModalOpen: Boolean
         get() = activeModal != null
 
-    val isPetPillOpen: Boolean
-        get() = activeModal is ActiveModal.PetPill
-
     // The three flags below are derivedStateOf-backed: MainLauncher reads them in its body, and a
     // plain getter would subscribe it to currentPage / targetPage / settledPage / isScrollInProgress,
     // recomposing the whole launcher root 4-6 times per swipe. Derived, the root only recomposes
@@ -113,16 +114,6 @@ internal class LauncherNavigationState(
             (pagerState.currentPage == 0 || pagerState.currentPage == 2)
     }
 
-    private val isHomeVisibleState = derivedStateOf {
-        !drawerOpen &&
-            (activeModal == null || isPetPillOpen) &&
-            (pendingTargetPage == null || pendingTargetPage == 1) &&
-            pagerState.currentPage == 1 &&
-            pagerState.targetPage == 1 &&
-            pagerState.settledPage == 1 &&
-            !pagerState.isScrollInProgress
-    }
-
     /** Home owns the keypad: settled on page 1 with no drawer, modal or page transition. */
     val isHomeScreenActive: Boolean
         get() = isHomeScreenActiveState.value
@@ -131,11 +122,10 @@ internal class LauncherNavigationState(
         get() = isSidePageActiveState.value
 
     /**
-     * Home is on screen with at most the pet pill over it. Unlike [isHomeScreenActive] (false while
-     * the pill, a modal, owns the keys), this keeps Home visuals alive: mascot glow & bob, ticker.
+     * Home is on screen and active (including when the non-modal pet pill overlay is shown).
      */
     val isHomeVisible: Boolean
-        get() = isHomeVisibleState.value
+        get() = isHomeScreenActiveState.value
 
     /**
      * Snapshot handed to [LauncherKeyHandler] for every key event. [isHomeScreenActive] is passed in
@@ -172,7 +162,7 @@ internal class LauncherNavigationState(
             // Text fields only exist inside modals. Requiring one keeps a stale flag (a dialog
             // closed without a focus event) from silencing digits on Home and in the drawer.
             isInputActive = InputArbiter.isInputActive && activeModal != null,
-            isPetPillOpen = activeModal is ActiveModal.PetPill,
+            isPetPillOpen = isPetPillOpen,
             petPillSelectedIndex = petPillSelection
         )
     }
@@ -386,11 +376,15 @@ internal fun LauncherBackHandlers(
                 activeModal = null
                 onConsumeIncomingBundleUri()
             }
-            is ActiveModal.PetPill -> onClosePetPill()
             else -> {
                 activeModal = null
             }
         }
+    }
+
+    // Dismiss the pet pill on gesture Back only when it currently owns focus on Mochibunny
+    BackHandler(enabled = nav.isPetPillOpen && nav.isHomeScreenActive && homeFocusArea == HOME_FOCUS_MASCOT) {
+        onClosePetPill()
     }
 
     // Return to Home page from side pages

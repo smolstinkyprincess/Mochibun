@@ -270,13 +270,12 @@ fun MainLauncher(
     var drawerRailHoveredLetter by nav.drawerRailHoveredLetterState
     // Home focus area: 0 = FavoritesCard row, 1 = StatusCard (launcher options / page switcher)
     var homeFocusArea by nav.homeFocusAreaState
-    // Mochibunny pet pill: selected option, auto-close timer key, and the latest reaction for her
+    // Mochibunny pet pill: non-modal overlay flag, selected option, auto-close timer key, and reaction
+    var isPetPillOpen by nav.isPetPillOpenState
     var petPillSelection by remember { mutableIntStateOf(PET_PILL_FEED) }
     var petPillInteractionTick by remember { mutableIntStateOf(0) }
     var showPetStats by remember { mutableStateOf(false) }
     var mascotReaction by remember { mutableStateOf(MascotReaction()) }
-    // Set when the pill closes back to Home, so the focus reset below keeps Mochibunny focused
-    var restoreMascotFocus by remember { mutableStateOf(false) }
 
     // 0 = center not pressed, 1 = pressed, 2 = held long (menu already opened)
     var centerKeyState by nav.centerKeyPressState
@@ -301,10 +300,6 @@ fun MainLauncher(
     val isHomeScreenActive = nav.isHomeScreenActive
 
     val isSidePageActive = nav.isSidePageActive
-
-    // Home is on screen with at most the pet pill over it. Unlike isHomeScreenActive (false while
-    // the pill, a modal, owns the keys), this keeps Home visuals alive: mascot glow & bob, ticker.
-    val isPetPillOpen = nav.isPetPillOpen
     val isHomeVisible = nav.isHomeVisible
 
     fun openPetPillModal() {
@@ -314,21 +309,20 @@ fun MainLauncher(
         petPillSelection = PET_PILL_FEED
         showPetStats = false
         petPillInteractionTick++
-        activeModal = ActiveModal.PetPill
+        isPetPillOpen = true
     }
 
-    // Back, tap outside, or the auto-close timer: Home focus goes back to Mochibunny.
-    // (Lid close, Home press and screen-off reset clear activeModal directly and keep their own reset.)
+    // Back, tap outside, or the auto-close timer: closes the pill without moving current Home focus
+    // (so timer expiry never yanks focus back up if the user scrolled down to Favorites).
     fun closePetPillModal() {
-        if (activeModal !is ActiveModal.PetPill) return
-        activeModal = null
+        if (!isPetPillOpen) return
+        isPetPillOpen = false
         showPetStats = false
-        homeFocusArea = HOME_FOCUS_MASCOT
-        restoreMascotFocus = true
     }
 
     fun runPetPillOption(index: Int) {
-        if (activeModal !is ActiveModal.PetPill) return
+        if (!isPetPillOpen) return
+        homeFocusArea = HOME_FOCUS_MASCOT
         petPillSelection = index
         petPillInteractionTick++
         val kind = when (index) {
@@ -353,9 +347,16 @@ fun MainLauncher(
         mascotReaction = MascotReaction(id = mascotReaction.id + 1, kind = kind)
     }
 
-    // Clear showPetStats whenever the pill closes through another reset path (lid close, Home, screen off)
+    // Clear showPetStats whenever the pill closes
     LaunchedEffect(isPetPillOpen) {
         if (!isPetPillOpen) showPetStats = false
+    }
+
+    // Close the pill if Home becomes inactive (modal opened, drawer opened, or pager swiping away)
+    LaunchedEffect(isHomeScreenActive) {
+        if (!isHomeScreenActive) {
+            isPetPillOpen = false
+        }
     }
 
     // Catch her up on decay, grant today's check-in treat, and show +N 🍡 if treats were earned
@@ -400,6 +401,7 @@ fun MainLauncher(
             handledCloseSeq = lidCloseSeq
             if (playSnap) SoundEffectManager.playSnap(context)
             VirtualCursorService.hideCursor()
+            isPetPillOpen = false
             activeModal = null
             drawerOpen = false
             centerKeyState = 0
@@ -416,6 +418,7 @@ fun MainLauncher(
     LaunchedEffect(screenOffResetCount) {
         if (screenOffResetCount > 0) {
             VirtualCursorService.hideCursor()
+            isPetPillOpen = false
             activeModal = null
             drawerOpen = false
             drawerRailFocused = false
@@ -515,16 +518,9 @@ fun MainLauncher(
     }
 
     LaunchedEffect(isHomeScreenActive) {
-        val returnToMascot = restoreMascotFocus
-        restoreMascotFocus = false
         if (isHomeScreenActive) {
             homeTracker.wasActive = true
             homeTracker.settledTimestamp = SystemClock.uptimeMillis()
-        }
-        if (isHomeScreenActive && returnToMascot) {
-            // Pet pill just closed: keep Mochibunny focused
-            homeFocusArea = HOME_FOCUS_MASCOT
-        } else if (isHomeScreenActive) {
             val liveFavCount = launcherVm.favoriteItems.size
             selectedFavoriteIndex = savedFavoriteIndexOnHome.coerceIn(
                 0,
@@ -661,6 +657,7 @@ fun MainLauncher(
     // "Open Quick Memo" key remap action (MainActivity.EXTRA_OPEN_QUICK_MEMO): show it over Home
     LaunchedEffect(quickMemoRequestCount) {
         if (quickMemoRequestCount > 0) {
+            isPetPillOpen = false
             drawerOpen = false
             poundKeyState = 0
             activeModal = ActiveModal.QuickMemo
@@ -692,9 +689,15 @@ fun MainLauncher(
     // pressed again while already sitting on Home, it opens the app drawer instead
     LaunchedEffect(homePressCount) {
         if (homePressCount > 0 && homePressedWhileVisible && isHomeScreenActive) {
-            selectedDrawerIndex = 0
-            drawerOpen = true
+            if (isPetPillOpen && homeFocusArea == HOME_FOCUS_MASCOT) {
+                closePetPillModal()
+            } else {
+                isPetPillOpen = false
+                selectedDrawerIndex = 0
+                drawerOpen = true
+            }
         } else if (homePressCount > 0) {
+            isPetPillOpen = false
             drawerOpen = false
             activeModal = null
             poundKeyState = 0
@@ -934,7 +937,7 @@ fun MainLauncher(
                                 showPetStats = showPetStats,
                                 mascotReaction = mascotReaction,
                                 onMascotClick = {
-                                    if (activeModal is ActiveModal.PetPill) closePetPillModal() else openPetPillModal()
+                                    if (isPetPillOpen) closePetPillModal() else openPetPillModal()
                                 },
                                 onPetPillOptionClick = { index -> runPetPillOption(index) },
                                 onDismissPetPill = { closePetPillModal() },

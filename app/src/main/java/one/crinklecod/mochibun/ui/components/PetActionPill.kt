@@ -47,17 +47,18 @@ private val LowStatHeartColor = Color(0xFFF06292)
  * When [showStats] is true (after tapping Chat), a tiny stat chip with `maruminyam` ♥/♡ glyphs
  * floats just above the right side of the pill without shifting the button row.
  *
- * Focus contract: there are no focusable nodes here. The pill is an `ActiveModal`, and
- * `LauncherKeyHandler` drives [selectedIndex] from the D-pad / keypad; touch taps call
- * [onOptionClick] directly. The selected button gets the shared soft glow (unclipped).
- * Plain alpha translucency only (no blur).
+ * Focus contract: there are no focusable nodes here. The pill is a non-modal Home overlay
+ * driven by `LauncherKeyHandler` only while focus is on Mochibunny ([isPillFocused] is true);
+ * touch taps call [onOptionClick] directly. The selected button gets the shared soft glow
+ * (unclipped) only when [isPillFocused] is true. Plain alpha translucency only (no blur).
  */
 @Composable
 fun PetActionPill(
     selectedIndex: Int,
     onOptionClick: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    showStats: Boolean = false
+    showStats: Boolean = false,
+    isPillFocused: Boolean = true
 ) {
     // Only the pill re-reads the pet state, and the state only changes on pet events.
     val petState by PetManager.state.collectAsState()
@@ -89,19 +90,19 @@ fun PetActionPill(
         ) {
             PetPillButton(
                 label = "🍡 Feed ×$treats",
-                isSelected = selectedIndex == PET_PILL_FEED,
+                isSelected = isPillFocused && selectedIndex == PET_PILL_FEED,
                 // Still selectable at zero: she then explains how to earn treats
                 isDimmed = treats == 0,
                 onClick = { onOptionClick(PET_PILL_FEED) }
             )
             PetPillButton(
                 label = "♡ Pet",
-                isSelected = selectedIndex == PET_PILL_PET,
+                isSelected = isPillFocused && selectedIndex == PET_PILL_PET,
                 onClick = { onOptionClick(PET_PILL_PET) }
             )
             PetPillButton(
                 label = "💬 Chat",
-                isSelected = selectedIndex == PET_PILL_CHAT,
+                isSelected = isPillFocused && selectedIndex == PET_PILL_CHAT,
                 onClick = { onOptionClick(PET_PILL_CHAT) }
             )
         }

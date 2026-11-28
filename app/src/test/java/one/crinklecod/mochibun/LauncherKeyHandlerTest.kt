@@ -6,10 +6,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_CLOCK
+import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_FAVORITES
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_MASCOT
 import one.crinklecod.mochibun.core.keypad.HomeTransitionTracker
 import one.crinklecod.mochibun.core.keypad.LauncherKeypadActions
 import one.crinklecod.mochibun.core.keypad.LauncherKeypadState
+import one.crinklecod.mochibun.core.keypad.PET_PILL_AUTO_CLOSE_MS
 import one.crinklecod.mochibun.core.keypad.PET_PILL_CHAT
 import one.crinklecod.mochibun.core.keypad.PET_PILL_FEED
 import one.crinklecod.mochibun.core.keypad.PET_PILL_PET
@@ -29,19 +32,22 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
-/** Records the pet pill calls the key handler makes. */
+/** Records the pet pill and Home navigation calls the key handler makes. */
 private class RecordingActions : LauncherKeypadActions {
     val selections = mutableListOf<Int>()
     val activated = mutableListOf<Int>()
+    val focusAreas = mutableListOf<Int>()
+    val favoriteIndices = mutableListOf<Int>()
+    val drawerOpenCalls = mutableListOf<Boolean>()
     var opened = 0
     var closed = 0
     var interactions = 0
     var dismissed = 0
 
-    override fun setDrawerOpen(open: Boolean) {}
+    override fun setDrawerOpen(open: Boolean) { drawerOpenCalls += open }
     override fun setSelectedDrawerIndex(index: Int) {}
-    override fun setHomeFocusArea(area: Int) {}
-    override fun setSelectedFavoriteIndex(index: Int) {}
+    override fun setHomeFocusArea(area: Int) { focusAreas += area }
+    override fun setSelectedFavoriteIndex(index: Int) { favoriteIndices += index }
     override fun setSavedFavoriteIndexOnHome(index: Int) {}
     override fun setPendingTargetPage(page: Int?) {}
     override fun setCenterKeyState(state: Int) {}
@@ -76,30 +82,39 @@ class LauncherKeyHandlerTest {
             scope = CoroutineScope(Job().apply { cancel() }),
             pagerState = PagerState(currentPage = 1) { 3 },
             listState = LazyListState(),
-            homeTracker = HomeTransitionTracker().apply { wasActive = true },
+            homeTracker = HomeTransitionTracker().apply {
+                wasActive = true
+                settledTimestamp = -1_000L
+            },
             t9State = T9InputState(),
             actions = actions
         )
     }
 
-    private fun state(pillOpen: Boolean = true, selected: Int = PET_PILL_FEED, centerKeyState: Int = 0) =
-        LauncherKeypadState(
-            anyModalOpen = pillOpen,
-            drawerOpen = false,
-            isHomeScreenActive = !pillOpen,
-            isPageTransitioning = false,
-            pendingTargetPage = null,
-            favoriteItemCount = 0,
-            selectedFavoriteIndex = 0,
-            savedFavoriteIndexOnHome = 0,
-            homeFocusArea = HOME_FOCUS_MASCOT,
-            centerKeyState = centerKeyState,
-            selectedDrawerIndex = 0,
-            visibleApps = emptyList(),
-            letterStarts = emptyMap(),
-            isPetPillOpen = pillOpen,
-            petPillSelectedIndex = selected
-        )
+    private fun state(
+        pillOpen: Boolean = true,
+        selected: Int = PET_PILL_FEED,
+        centerKeyState: Int = 0,
+        homeFocusArea: Int = HOME_FOCUS_MASCOT,
+        favoriteItemCount: Int = 0,
+        selectedFavoriteIndex: Int = 0
+    ) = LauncherKeypadState(
+        anyModalOpen = false,
+        drawerOpen = false,
+        isHomeScreenActive = true,
+        isPageTransitioning = false,
+        pendingTargetPage = null,
+        favoriteItemCount = favoriteItemCount,
+        selectedFavoriteIndex = selectedFavoriteIndex,
+        savedFavoriteIndexOnHome = selectedFavoriteIndex,
+        homeFocusArea = homeFocusArea,
+        centerKeyState = centerKeyState,
+        selectedDrawerIndex = 0,
+        visibleApps = emptyList(),
+        letterStarts = emptyMap(),
+        isPetPillOpen = pillOpen,
+        petPillSelectedIndex = selected
+    )
 
     private fun send(keyCode: Int, action: Int, state: LauncherKeypadState, repeat: Int = 0): Boolean =
         handler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 0L, action, keyCode, repeat)), state)
@@ -107,7 +122,7 @@ class LauncherKeyHandlerTest {
     private fun press(keyCode: Int, state: LauncherKeypadState): Pair<Boolean, Boolean> =
         send(keyCode, KeyEvent.ACTION_DOWN, state) to send(keyCode, KeyEvent.ACTION_UP, state)
 
-    // ── Opening ─────────────────────────────────────────────────────────────
+    // ── Opening & Timer ─────────────────────────────────────────────────────
 
     @Test
     fun centerOnFocusedMascot_opensThePill() {
@@ -116,6 +131,11 @@ class LauncherKeyHandlerTest {
         assertTrue(send(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP, home.copy(centerKeyState = 1)))
         assertEquals(1, actions.opened)
         assertTrue(actions.activated.isEmpty())
+    }
+
+    @Test
+    fun autoCloseDuration_isWithinFourToFiveSeconds() {
+        assertEquals(4_500L, PET_PILL_AUTO_CLOSE_MS)
     }
 
     // ── Navigation ──────────────────────────────────────────────────────────
@@ -148,6 +168,38 @@ class LauncherKeyHandlerTest {
         assertNull(petPillTargetIndex(2, 1, wrapAround = false))
         assertEquals(2, petPillTargetIndex(0, -1, wrapAround = true))
         assertEquals(0, petPillTargetIndex(2, 1, wrapAround = true))
+    }
+
+    // ── Decoupled Up/Down Home Navigation While Pill Stays Open ─────────────
+
+    @Test
+    fun dpadDownAndUp_fromFocusedPill_moveFocusWithoutClosingPillOrRefreshingTimer() {
+        val pillWithFavorites = state(pillOpen = true, homeFocusArea = HOME_FOCUS_MASCOT, favoriteItemCount = 3)
+        assertEquals(true to true, press(KeyEvent.KEYCODE_DPAD_DOWN, pillWithFavorites))
+        assertEquals(true to true, press(KeyEvent.KEYCODE_DPAD_UP, pillWithFavorites))
+
+        assertEquals(listOf(HOME_FOCUS_FAVORITES, HOME_FOCUS_CLOCK), actions.focusAreas)
+        assertEquals(0, actions.closed)
+        assertEquals(0, actions.interactions)
+    }
+
+    @Test
+    fun favoritesAndReturnToMascot_workNormallyWhilePillTimerRuns() {
+        val onFavoritesWithPill = state(
+            pillOpen = true,
+            homeFocusArea = HOME_FOCUS_FAVORITES,
+            favoriteItemCount = 3,
+            selectedFavoriteIndex = 0
+        )
+        assertTrue(send(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_DOWN, onFavoritesWithPill))
+        assertEquals(listOf(1), actions.favoriteIndices)
+        assertEquals(0, actions.closed)
+        assertEquals(0, actions.interactions)
+
+        // Stepping back UP to Mochibunny refreshes the 4.5s pill auto-close timer
+        assertTrue(send(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_DOWN, onFavoritesWithPill))
+        assertEquals(listOf(HOME_FOCUS_MASCOT), actions.focusAreas)
+        assertEquals(1, actions.interactions)
     }
 
     // ── Activation ──────────────────────────────────────────────────────────
@@ -195,16 +247,26 @@ class LauncherKeyHandlerTest {
     }
 
     @Test
-    fun homeKey_dismissesThePill() {
-        assertTrue(send(KeyEvent.KEYCODE_HOME, KeyEvent.ACTION_DOWN, state()))
-        assertEquals(1, actions.dismissed)
+    fun homeKeyShortPress_closesFocusedPill_orOpensDrawerWhenFocusMovedOffPill() {
+        assertEquals(true to true, press(KeyEvent.KEYCODE_HOME, state(pillOpen = true, homeFocusArea = HOME_FOCUS_MASCOT)))
+        assertEquals(1, actions.closed)
+        assertTrue(actions.drawerOpenCalls.isEmpty())
+
+        assertEquals(
+            true to true,
+            press(
+                KeyEvent.KEYCODE_HOME,
+                state(pillOpen = true, homeFocusArea = HOME_FOCUS_FAVORITES, favoriteItemCount = 2)
+            )
+        )
+        assertEquals(1, actions.closed)
+        assertEquals(listOf(true), actions.drawerOpenCalls)
     }
 
     @Test
     fun otherHomeKeys_areSwallowed_volumePassesThrough() {
         for (key in listOf(
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_5,
-            KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_POUND, KeyEvent.KEYCODE_MENU
+            KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_POUND, KeyEvent.KEYCODE_MENU
         )) {
             assertEquals("key $key", true to true, press(key, state()))
         }
@@ -217,11 +279,10 @@ class LauncherKeyHandlerTest {
     }
 
     @Test
-    fun everyHandledKey_restartsTheAutoCloseTimer() {
+    fun everyHandledPillKey_restartsTheAutoCloseTimer() {
         press(KeyEvent.KEYCODE_DPAD_RIGHT, state())
-        press(KeyEvent.KEYCODE_DPAD_DOWN, state())
         press(KeyEvent.KEYCODE_DPAD_CENTER, state())
         send(KeyEvent.KEYCODE_1, KeyEvent.ACTION_DOWN, state())
-        assertEquals(4, actions.interactions)
+        assertEquals(3, actions.interactions)
     }
 }

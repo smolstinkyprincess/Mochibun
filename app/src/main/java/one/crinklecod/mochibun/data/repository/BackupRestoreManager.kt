@@ -21,6 +21,7 @@ import one.crinklecod.mochibun.data.prefs.HomeMascotSize
 import one.crinklecod.mochibun.data.prefs.HotspotAlignment
 import one.crinklecod.mochibun.data.prefs.LidOpenAction
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
+import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
 import one.crinklecod.mochibun.pet.PetBackupCodec
 import one.crinklecod.mochibun.pet.PetManager
 import one.crinklecod.mochibun.ui.components.PhotoFrameStyle
@@ -281,6 +282,7 @@ object BackupRestoreManager {
         memoObj.put("slots", slotsArray)
         memoObj.put("pinned_slot", PreferencesManager.pinnedQuickMemoSlot.value)
         memoObj.put("last_opened_slot", PreferencesManager.lastOpenedQuickMemoSlot.value)
+        memoObj.put("display_mode", PreferencesManager.quickMemoDisplayMode.value.id)
         root.put(KEY_QUICK_MEMO, memoObj)
 
         // ── 6b. Pinned Quick Snippets (optional on restore). Recent clipboard text is never exported. ──
@@ -671,6 +673,12 @@ object BackupRestoreManager {
         }
         if (value.has("pinned_slot")) value.requiredIntInRange("pinned_slot", 1..PreferencesManager.QUICK_MEMO_SLOT_COUNT)
         if (value.has("last_opened_slot")) value.requiredIntInRange("last_opened_slot", 1..PreferencesManager.QUICK_MEMO_SLOT_COUNT)
+        if (value.has("display_mode")) {
+            val modeId = value.requiredString("display_mode", maxLength = 32)
+            require(QuickMemoDisplayMode.entries.any { it.id == modeId }) {
+                "Backup field 'quick_memo.display_mode' has unsupported value '$modeId'."
+            }
+        }
     }
 
     private fun validateQuickSnippets(value: JSONArray) {
@@ -1255,6 +1263,12 @@ object BackupRestoreManager {
                 if (memoObj.has("last_opened_slot")) {
                     PreferencesManager.setLastOpenedQuickMemoSlot(context, memoObj.optInt("last_opened_slot", 1))
                 }
+                val mode = if (memoObj.has("display_mode")) {
+                    QuickMemoDisplayMode.fromId(memoObj.optString("display_mode", ""))
+                } else {
+                    QuickMemoDisplayMode.TICKER
+                }
+                PreferencesManager.setQuickMemoDisplayMode(context, mode)
             }
 
             // ── 6b. Restore pinned Quick Snippets ─────────────────────────

@@ -209,6 +209,7 @@ fun HomeScreen(
     val homeMascotSize by PreferencesManager.homeMascotSize.collectAsState()
     val petPillBounds = remember { PetPillBounds() }
     val currentOnDismissPetPill = rememberUpdatedState(onDismissPetPill)
+    val isPetPillFocused = isHomeScreenActive && homeFocusArea == 4
     // One shared 4 Hz Keitai step clock for both Mochibunny and the bottom menu handle.
     val homeKeitaiStep = rememberKeitaiStep(active = isHomeVisible, totalSteps = MascotAtlasMath.TICK_WRAP)
     if (!isTickerEnabled) {
@@ -219,7 +220,12 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { petPillBounds.root = it }
-            .dismissPetPillOnOutsideTap(isPetPillOpen, petPillBounds, currentOnDismissPetPill)
+            .dismissPetPillOnOutsideTap(
+                enabled = isPetPillOpen,
+                consumeOutsideTap = isPetPillFocused,
+                bounds = petPillBounds,
+                onDismissState = currentOnDismissPetPill
+            )
             .background(Color.Transparent)
     ) {
 
@@ -1080,6 +1086,7 @@ fun FavoritesCard(
             selectedIndex = petPillSelection,
             onOptionClick = onPetPillOptionClick,
             showStats = showPetStats,
+            isPillFocused = isMascotFocused,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset(
@@ -1457,24 +1464,28 @@ fun FolderWithHeartIcon(
     }
 }
 
-/**
- * While the pet pill is open, a tap anywhere on Home outside the pill closes it. The tap is seen
- * first (Initial pass) and consumed, so it doesn't also launch the favorite / widget underneath.
- */
 /** 4 Hz clock: 240 ticks a minute. */
 private const val MASCOT_TICKS_PER_MINUTE = 240
 
+/**
+ * While the pet pill is open, a tap anywhere on Home outside the pill closes it. When focus is
+ * still on Mochibunny ([consumeOutsideTap] is true), the tap is consumed so it doesn't also
+ * launch the favorite / widget underneath; if focus already moved off her, the tap passes through.
+ */
 private fun Modifier.dismissPetPillOnOutsideTap(
     enabled: Boolean,
+    consumeOutsideTap: Boolean,
     bounds: PetPillBounds,
     onDismissState: State<() -> Unit>
-): Modifier = if (!enabled) this else pointerInput(bounds, onDismissState) {
+): Modifier = if (!enabled) this else pointerInput(bounds, consumeOutsideTap, onDismissState) {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val down = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: continue
             if (!bounds.contains(down.position)) {
-                event.changes.forEach { it.consume() }
+                if (consumeOutsideTap) {
+                    event.changes.forEach { it.consume() }
+                }
                 onDismissState.value()
             }
         }

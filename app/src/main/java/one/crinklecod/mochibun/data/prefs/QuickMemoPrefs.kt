@@ -2,6 +2,8 @@ package one.crinklecod.mochibun.data.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_QUICK_MEMO_DISPLAY_MODE
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_QUICK_MEMO_DISPLAY_MODE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_QUICK_MEMO_LAST_OPENED_SLOT
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_QUICK_MEMO_PINNED_SLOT
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_QUICK_MEMO_TEXT
@@ -39,12 +41,17 @@ internal object QuickMemoPrefs {
     /** Slot (1-based) the memo dialog reopens on. */
     val lastOpenedSlot: StateFlow<Int> = _lastOpenedSlot.asStateFlow()
 
+    private val _displayMode = MutableStateFlow(QuickMemoDisplayMode.TICKER)
+    /** Where Quick Memo is displayed: Home sub-display ticker or synced Widgets-page Sticky Note. */
+    val displayMode: StateFlow<QuickMemoDisplayMode> = _displayMode.asStateFlow()
+
     fun slotKey(slot: Int): String =
         if (slot == 1) KEY_QUICK_MEMO_TEXT else "${KEY_QUICK_MEMO_TEXT}_$slot"
 
     fun clampSlot(slot: Int): Int = slot.coerceIn(1, QUICK_MEMO_SLOT_COUNT)
 
-    fun clean(text: String): String = text.take(QUICK_MEMO_MAX_CHARS).trimEnd()
+    fun clean(text: String): String =
+        if (text.isBlank()) "" else text.take(QUICK_MEMO_MAX_CHARS).trimEnd()
 
     fun reload(prefs: SharedPreferences) {
         val loaded = List(QUICK_MEMO_SLOT_COUNT) { i -> prefs.getString(slotKey(i + 1), "") ?: "" }
@@ -52,9 +59,12 @@ internal object QuickMemoPrefs {
         _quickMemoText.value = loaded[0]
         _pinnedSlot.value = clampSlot(prefs.getInt(KEY_QUICK_MEMO_PINNED_SLOT, 1))
         _lastOpenedSlot.value = clampSlot(prefs.getInt(KEY_QUICK_MEMO_LAST_OPENED_SLOT, 1))
+        _displayMode.value = QuickMemoDisplayMode.fromId(
+            prefs.getString(KEY_QUICK_MEMO_DISPLAY_MODE, DEFAULT_QUICK_MEMO_DISPLAY_MODE)
+        )
     }
 
-    /** Saves one slot (trimmed of trailing blank lines, capped at [QUICK_MEMO_MAX_CHARS]). */
+    /** Saves one slot (blank/whitespace collapsed to empty, trailing blanks trimmed, capped). */
     fun setSlotText(context: Context, slot: Int, text: String) {
         val index = clampSlot(slot) - 1
         val value = clean(text)
@@ -75,6 +85,11 @@ internal object QuickMemoPrefs {
         _lastOpenedSlot.value = value
     }
 
+    fun setDisplayMode(context: Context, mode: QuickMemoDisplayMode) {
+        getPrefs(context).edit().putString(KEY_QUICK_MEMO_DISPLAY_MODE, mode.id).apply()
+        _displayMode.value = mode
+    }
+
     /** Pre-slot API: writes slot 1. */
     fun setQuickMemoText(context: Context, text: String) = setSlotText(context, 1, text)
 
@@ -84,9 +99,16 @@ internal object QuickMemoPrefs {
     }
 
     /**
-     * Ticker text: the pinned slot, else the first non-blank slot, else null (no memo segment).
+     * Ticker text: when [displayMode] is [QuickMemoDisplayMode.TICKER], returns the pinned slot,
+     * else the first non-blank slot, else null. When [QuickMemoDisplayMode.WIDGET], returns null
+     * so the memo lives on the Post-It widget without duplicating in the ticker.
      */
-    fun tickerMemo(slots: List<String>, pinnedSlot: Int): String? {
+    fun tickerMemo(
+        slots: List<String>,
+        pinnedSlot: Int,
+        displayMode: QuickMemoDisplayMode = QuickMemoDisplayMode.TICKER
+    ): String? {
+        if (displayMode != QuickMemoDisplayMode.TICKER) return null
         slots.getOrNull(pinnedSlot - 1)?.takeIf { it.isNotBlank() }?.let { return it }
         return slots.firstOrNull { it.isNotBlank() }
     }

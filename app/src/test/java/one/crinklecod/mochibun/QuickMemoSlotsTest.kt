@@ -144,4 +144,99 @@ class QuickMemoSlotsTest {
         )
         assertTrue(BackupRestoreManager.previewBackupJson(json.toString()).isFailure)
     }
+
+    @Test
+    fun displayModePersistsEnablesWidgetAndRoutesTicker() {
+        one.crinklecod.mochibun.data.repository.WidgetRepository.setStickyNoteEnabled(context, false)
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.TICKER,
+            PreferencesManager.quickMemoDisplayMode.value
+        )
+
+        PreferencesManager.setQuickMemoSlotText(context, 1, "buy matcha")
+        assertEquals(
+            "buy matcha",
+            PreferencesManager.tickerQuickMemo(
+                PreferencesManager.quickMemoSlots.value,
+                PreferencesManager.pinnedQuickMemoSlot.value,
+                PreferencesManager.quickMemoDisplayMode.value
+            )
+        )
+
+        PreferencesManager.setQuickMemoDisplayMode(
+            context,
+            one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.WIDGET
+        )
+        assertTrue(one.crinklecod.mochibun.data.repository.WidgetRepository.stickyNoteEnabled.value)
+        assertNull(
+            PreferencesManager.tickerQuickMemo(
+                PreferencesManager.quickMemoSlots.value,
+                PreferencesManager.pinnedQuickMemoSlot.value,
+                PreferencesManager.quickMemoDisplayMode.value
+            )
+        )
+
+        PreferencesManager.reload(context)
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.WIDGET,
+            PreferencesManager.quickMemoDisplayMode.value
+        )
+    }
+
+    @Test
+    fun whitespaceMemoNormalizesToBlankAndWidgetSyncsEvenWhenAllSlotsEmpty() {
+        PreferencesManager.setQuickMemoSlotText(context, 2, "   \n\t  ")
+        assertEquals("", PreferencesManager.getQuickMemoSlotText(2))
+
+        one.crinklecod.mochibun.data.repository.WidgetRepository.setStickyNoteText(context, "   \n ")
+        assertEquals("", one.crinklecod.mochibun.data.repository.WidgetRepository.stickyNoteText.value)
+
+        val emptySlots = List(5) { "" }
+        assertNull(
+            one.crinklecod.mochibun.data.repository.WidgetRepository.syncedMemoSlot(
+                one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.TICKER,
+                emptySlots,
+                pinnedSlot = 3
+            )
+        )
+        assertEquals(
+            3,
+            one.crinklecod.mochibun.data.repository.WidgetRepository.syncedMemoSlot(
+                one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.WIDGET,
+                emptySlots,
+                pinnedSlot = 3
+            )
+        )
+    }
+
+    @Test
+    fun backupRoundTripsDisplayModeAndDefaultsOlderBackupsToTicker() {
+        PreferencesManager.setQuickMemoDisplayMode(
+            context,
+            one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.WIDGET
+        )
+        val json = BackupRestoreManager.createBackupJson(context)
+        val memo = JSONObject(json).getJSONObject(BackupRestoreManager.KEY_QUICK_MEMO)
+        assertEquals("widget", memo.getString("display_mode"))
+
+        PreferencesManager.setQuickMemoDisplayMode(
+            context,
+            one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.TICKER
+        )
+        BackupRestoreManager.restoreBackupJson(context, json).getOrThrow()
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.WIDGET,
+            PreferencesManager.quickMemoDisplayMode.value
+        )
+
+        // Older backup without display_mode defaults cleanly to TICKER
+        val legacyJson = JSONObject(json).apply {
+            getJSONObject(BackupRestoreManager.KEY_QUICK_MEMO).remove("display_mode")
+        }
+        BackupRestoreManager.restoreBackupJson(context, legacyJson.toString()).getOrThrow()
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode.TICKER,
+            PreferencesManager.quickMemoDisplayMode.value
+        )
+    }
 }

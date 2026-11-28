@@ -6,6 +6,7 @@ import android.util.Log
 import one.crinklecod.mochibun.core.widget.WidgetCanvasLayout
 import one.crinklecod.mochibun.core.widget.WidgetPlacement
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
+import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -228,8 +229,9 @@ object WidgetRepository {
         return ReconcilePlan(kept, orphans)
     }
 
-    /** Trailing blank lines trimmed, capped at [STICKY_NOTE_MAX_CHARS]. */
-    fun sanitizeNote(text: String): String = text.trimEnd().take(STICKY_NOTE_MAX_CHARS)
+    /** Blank/whitespace normalized to empty, trailing blank lines trimmed, capped at [STICKY_NOTE_MAX_CHARS]. */
+    fun sanitizeNote(text: String): String =
+        if (text.isBlank()) "" else text.trimEnd().take(STICKY_NOTE_MAX_CHARS)
 
     /**
      * What the Sticky Note shows and edits: the Quick Memo slot the Home ticker shows (pinned
@@ -239,6 +241,26 @@ object WidgetRepository {
     fun stickyNoteSource(quickMemoSlots: List<String>, pinnedSlot: Int): Int? {
         if (quickMemoSlots.getOrNull(pinnedSlot - 1)?.isNotBlank() == true) return pinnedSlot
         return quickMemoSlots.indexOfFirst { it.isNotBlank() }.takeIf { it >= 0 }?.plus(1)
+    }
+
+    /**
+     * Quick Memo slot bound to the Sticky Note card:
+     * - In [QuickMemoDisplayMode.WIDGET], always binds to a Quick Memo slot (the first non-blank
+     *   pinned/active slot, or [pinnedSlot] even when all 5 slots are empty) so edits stay two-way
+     *   synced with `#`-hold Quick Memo.
+     * - In [QuickMemoDisplayMode.TICKER], mirrors any filled Quick Memo slot or falls back to null.
+     */
+    fun syncedMemoSlot(
+        displayMode: QuickMemoDisplayMode,
+        quickMemoSlots: List<String>,
+        pinnedSlot: Int
+    ): Int? {
+        stickyNoteSource(quickMemoSlots, pinnedSlot)?.let { return it }
+        return if (displayMode == QuickMemoDisplayMode.WIDGET) {
+            pinnedSlot.coerceIn(1, PreferencesManager.QUICK_MEMO_SLOT_COUNT)
+        } else {
+            null
+        }
     }
 
     fun encodeIds(slots: List<WidgetSlot>): String = slots.joinToString(",") { it.appWidgetId.toString() }

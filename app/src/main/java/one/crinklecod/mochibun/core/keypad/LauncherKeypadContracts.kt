@@ -47,7 +47,7 @@ data class LauncherKeypadState(
     val drawerRailHoveredLetter: Char? = null,
     val currentPage: Int = 1,
     val isInputActive: Boolean = false,
-    /** Mochibunny's Feed / Pet / Chat pill is open: D-pad and keypad drive the pill only. */
+    /** Mochibunny's Feed / Pet / Chat pill is visible on Home (focus may move to other Home areas while open). */
     val isPetPillOpen: Boolean = false,
     /** Selected pill option: [PET_PILL_FEED], [PET_PILL_PET] or [PET_PILL_CHAT]. */
     val petPillSelectedIndex: Int = PET_PILL_FEED
@@ -60,6 +60,10 @@ data class LauncherKeypadState(
 
     val isModalActive: Boolean
         get() = anyModalOpen
+
+    /** True when the pet pill is open and Home D-pad focus is currently on Mochibunny. */
+    val isPetPillFocused: Boolean
+        get() = isPetPillOpen && isHomeScreenActive && homeFocusArea == HOME_FOCUS_MASCOT
 }
 
 /**
@@ -90,9 +94,9 @@ interface LauncherKeypadActions {
     fun setPetPillSelection(index: Int) {}
     /** Runs a pill option ([PET_PILL_FEED] / [PET_PILL_PET] / [PET_PILL_CHAT]); the pill stays open. */
     fun activatePetPillOption(index: Int) {}
-    /** Closes the pill and puts Home focus back on Mochibunny. */
+    /** Closes the pill without changing which Home area currently holds focus. */
     fun closePetPill() {}
-    /** Any key while the pill is open: restarts its auto-close timer. */
+    /** Refreshes the pill's auto-close timer when interacting with the pill or returning to Mochibunny. */
     fun onPetPillInteraction() {}
 }
 
@@ -115,8 +119,8 @@ fun petPillTargetIndex(current: Int, step: Int, wrapAround: Boolean): Int? {
     }
 }
 
-/** The pill closes itself after this long without a key press or tap. */
-const val PET_PILL_AUTO_CLOSE_MS = 4_000L
+/** The pill closes itself after this long without pill interaction or returning to Mochibunny. */
+const val PET_PILL_AUTO_CLOSE_MS = 4_500L
 
 /** Home focus areas (see HomeScreen's `homeFocusArea`). */
 const val HOME_FOCUS_FAVORITES = 0
