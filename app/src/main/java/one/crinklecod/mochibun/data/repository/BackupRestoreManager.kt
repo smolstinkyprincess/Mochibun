@@ -103,6 +103,8 @@ object BackupRestoreManager {
         themeObj.put("custom_user_name", PreferencesManager.getCustomUserName(context))
         themeObj.put("wallpaper_overlay_enabled", PreferencesManager.isWallpaperOverlayEnabled(context))
         themeObj.put("home_mascot_size", PreferencesManager.getHomeMascotSize(context).id)
+        themeObj.put("corner_deco_stamp", PreferencesManager.getCornerDecoStamp(context).id)
+        themeObj.put("show_cellular_status_icon", PreferencesManager.isShowCellularStatusIcon(context))
         themeObj.put("theme_font_family", PreferencesManager.getThemeFontFamily(context))
         themeObj.put("theme_border_style", PreferencesManager.getThemeBorderStyle(context))
         themeObj.put("sub_display_ticker_enabled", PreferencesManager.isSubDisplayTickerEnabled(context))
@@ -839,6 +841,26 @@ object BackupRestoreManager {
                     HomeMascotSize.fromId(themeObj.optString("home_mascot_size"))
                 )
             }
+            if (themeObj?.has("corner_deco_stamp") == true) {
+                PreferencesManager.setCornerDecoStamp(
+                    context,
+                    one.crinklecod.mochibun.data.prefs.CornerDecoStamp.fromId(
+                        themeObj.optString("corner_deco_stamp")
+                    )
+                )
+            } else {
+                PreferencesManager.setCornerDecoStamp(
+                    context,
+                    one.crinklecod.mochibun.data.prefs.CornerDecoStamp.NONE
+                )
+            }
+            PreferencesManager.setShowCellularStatusIcon(
+                context,
+                themeObj?.optBoolean(
+                    "show_cellular_status_icon",
+                    PreferencesManager.DEFAULT_SHOW_CELLULAR_STATUS_ICON
+                ) ?: PreferencesManager.DEFAULT_SHOW_CELLULAR_STATUS_ICON
+            )
             if (themeObj?.has("theme_font_family") == true) {
                 PreferencesManager.setThemeFontFamily(
                     context,

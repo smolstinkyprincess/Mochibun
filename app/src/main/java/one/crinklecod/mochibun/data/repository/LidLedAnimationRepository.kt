@@ -34,8 +34,9 @@ object LidLedAnimationRepository {
     /** Opened from a file manager (VIEW intent). `.yaml` / `.json` import only via the Studio button. */
     private const val OPENABLE_EXTENSION = ".mochibunled"
 
-    // Cached so the LED ladder never parses YAML on a notification
+    // Cached so the LED ladder never reads prefs or parses YAML on a notification
     private val cachedActive = java.util.concurrent.ConcurrentHashMap<LidAnimationSlot, LidLedAnimation>()
+    private val cachedActiveIds = java.util.concurrent.ConcurrentHashMap<LidAnimationSlot, String>()
     private val cachedById = java.util.concurrent.ConcurrentHashMap<String, LidLedAnimation>()
     private val SAFE_ID_REGEX = Regex("[a-z0-9_-]{1,80}")
     private val SLUG_INVALID_REGEX = Regex("[^a-z0-9]+")
@@ -55,8 +56,11 @@ object LidLedAnimationRepository {
     fun loadCustom(context: Context): List<LidLedAnimation> {
         val files = dir(context).listFiles { f -> f.isFile && f.name.endsWith(".yaml") } ?: return emptyList()
         return files.mapNotNull { file ->
+            val id = file.nameWithoutExtension
+            cachedById[id]?.let { return@mapNotNull it }
             LidLedAnimationCodec.decode(file.readText())
-                .map { it.copy(id = file.nameWithoutExtension) } // the file name is the id
+                .map { it.copy(id = id) } // the file name is the id
+                .onSuccess { cachedById[id] = it }
                 .onFailure { Log.w(TAG, "Skipping unreadable ${file.name}", it) }
                 .getOrNull()
         }.sortedBy { it.name.lowercase(Locale.US) }
@@ -138,9 +142,14 @@ object LidLedAnimationRepository {
         } ?: uri.lastPathSegment
     }
 
-    fun getActiveAnimationId(context: Context, slot: LidAnimationSlot): String = when (slot) {
-        LidAnimationSlot.NOTIFICATION -> PreferencesManager.getLidLedNotificationAnimationId(context)
-        LidAnimationSlot.CHARGING -> PreferencesManager.getLidLedChargingAnimationId(context)
+    fun getActiveAnimationId(context: Context, slot: LidAnimationSlot): String {
+        cachedActiveIds[slot]?.let { return it }
+        val id = when (slot) {
+            LidAnimationSlot.NOTIFICATION -> PreferencesManager.getLidLedNotificationAnimationId(context)
+            LidAnimationSlot.CHARGING -> PreferencesManager.getLidLedChargingAnimationId(context)
+        }
+        cachedActiveIds[slot] = id
+        return id
     }
 
     fun setActiveAnimationId(context: Context, slot: LidAnimationSlot, id: String) {
@@ -148,8 +157,16 @@ object LidLedAnimationRepository {
             LidAnimationSlot.NOTIFICATION -> PreferencesManager.setLidLedNotificationAnimationId(context, id)
             LidAnimationSlot.CHARGING -> PreferencesManager.setLidLedChargingAnimationId(context, id)
         }
+        cachedActiveIds[slot] = id
         val anim = if (id.isBlank()) null else findById(context, id)
         if (anim == null) cachedActive.remove(slot) else cachedActive[slot] = anim
+    }
+
+    internal fun onActiveIdPreferenceUpdated(slot: LidAnimationSlot, id: String) {
+        cachedActiveIds[slot] = id
+        if (id.isBlank() || cachedActive[slot]?.id != id) {
+            cachedActive.remove(slot)
+        }
     }
 
     /** The slot's selected animation, or null for classic behavior. Cached after the first load. */

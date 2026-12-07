@@ -6,6 +6,8 @@ import android.content.Context
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.system.Os
 import android.util.Log
@@ -19,6 +21,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
 
@@ -103,30 +106,77 @@ object RootTouchInjector {
             else -> TouchRoute.NONE
         }
 
+    // Cached root probe results so caller threads never execute synchronous su/Shell checks.
+    @Volatile private var cachedSuPresent: Boolean? = null
+    @Volatile private var cachedRootGranted: Boolean? = null
+    private val rootProbeRefreshing = AtomicBoolean(false)
+
+    // Cached natural-orientation flag maintained via DisplayListener instead of per-packet queries.
+    @Volatile private var naturalRotation: Boolean = true
+    @Volatile private var registeredDisplayManager: DisplayManager? = null
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) updateNaturalRotation()
+        }
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) updateNaturalRotation()
+        }
+    }
+
+    private fun refreshRootProbeCache() {
+        try {
+            val su = RootShell.isSuBinaryPresent()
+            cachedSuPresent = su
+            cachedRootGranted = if (su) RootShell.isGranted() else null
+        } finally {
+            rootProbeRefreshing.set(false)
+        }
+    }
+
+    private fun scheduleRootProbeRefresh() {
+        if (rootProbeRefreshing.compareAndSet(false, true)) {
+            io.execute { refreshRootProbeCache() }
+        }
+    }
+
     // Swappable for unit tests
-    @Volatile internal var suPresentProbe: () -> Boolean = { RootShell.isSuBinaryPresent() }
-    @Volatile internal var rootGrantedProbe: () -> Boolean? = { RootShell.isGranted() }
+    @Volatile internal var suPresentProbe: () -> Boolean = {
+        cachedSuPresent ?: false.also { scheduleRootProbeRefresh() }
+    }
+    @Volatile internal var rootGrantedProbe: () -> Boolean? = { cachedRootGranted }
     @Volatile internal var gestureFallbackProvider: () -> GestureFallback? = {
         one.crinklecod.mochibun.service.MochibunAccessibilityService.instance
     }
 
     /** The gesture backend to use instead of root right now, or null to stay on the root path. */
     private fun nonRootFallback(): GestureFallback? {
-        val fallback = gestureFallbackProvider()
-        val route = chooseRoute(suPresentProbe(), rootGrantedProbe(), fallback != null)
+        val fallback = gestureFallbackProvider() ?: return null
+        val route = chooseRoute(suPresentProbe(), rootGrantedProbe(), true)
         return if (route == TouchRoute.ACCESSIBILITY) fallback else null
     }
 
     // ------------------------------------------------------------------ public API
 
-    /** Cursor turned on. Cheap: stores a context, spawns nothing, asks for no root. */
+    /** Cursor turned on. Cheap: stores a context, warms root/rotation caches asynchronously. */
     fun attach(context: Context) {
-        appCtx = context.applicationContext
+        val ctx = context.applicationContext
+        appCtx = ctx
+        registeredDisplayManager?.unregisterDisplayListener(displayListener)
+        val dm = ctx.getSystemService(DisplayManager::class.java)
+        registeredDisplayManager = dm
+        if (dm != null) {
+            dm.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        }
+        updateNaturalRotation()
+        scheduleRootProbeRefresh()
     }
 
     /** Cursor turned off (or service going away): let go of any finger and stop the helper. */
     fun release() {
         appCtx = null
+        registeredDisplayManager?.unregisterDisplayListener(displayListener)
+        registeredDisplayManager = null
         io.execute {
             trySend(OP_RESET)
             trySend(OP_QUIT)
@@ -236,7 +286,9 @@ object RootTouchInjector {
     }
 
     private fun launchHelper(ctx: Context): Boolean {
-        if (Shell.isAppGrantedRoot() != true) {
+        val granted = Shell.isAppGrantedRoot()
+        cachedRootGranted = granted
+        if (granted != true) {
             Log.d(TAG, "root not granted yet, skipping native helper spawn")
             return false
         }
@@ -341,11 +393,13 @@ object RootTouchInjector {
     private fun display(ctx: Context): Display? =
         ctx.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
 
-    // Raw digitizer coordinates live in the panel's natural orientation. Rotated? Old path for now.
-    private fun isNaturalRotation(): Boolean {
-        val ctx = appCtx ?: return false
-        return display(ctx)?.rotation == Surface.ROTATION_0
+    private fun updateNaturalRotation() {
+        val ctx = appCtx
+        naturalRotation = ctx != null && display(ctx)?.rotation == Surface.ROTATION_0
     }
+
+    // Raw digitizer coordinates live in the panel's natural orientation. Rotated? Old path for now.
+    private fun isNaturalRotation(): Boolean = appCtx != null && naturalRotation
 
     @Suppress("DEPRECATION")
     private fun naturalSize(ctx: Context): Pair<Int, Int> {

@@ -39,6 +39,35 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
 
     companion object {
         private const val TAG = "CursorOverlayView"
+
+        // 16x16 pixel-art blueprint:
+        // '.' = transparent, '#' = dark plum border, 'P' = pastel pink body, 'H' = berry heart
+        private val DEFAULT_CURSOR_PATTERN = arrayOf(
+            "#...............",
+            "##..............",
+            "#P#.............",
+            "#PP#............",
+            "#PPP#...........",
+            "#PPPP#..........",
+            "#PPPPP#.........",
+            "#PPPPPP#........",
+            "#PPPPPPP#.......",
+            "#PPPPPPPP#......",
+            "#PPPPP####......",
+            "#PP#PP#.........",
+            "#P##PP#.........",
+            "##..#PP#........",
+            "#...#PP#........",
+            ".....##........."
+        )
+
+        // Flat [col, row, ...] coordinate pairs for the berry heart accent on the pointer body
+        private val HEART_PIXEL_COORDS = intArrayOf(
+            3, 4, 5, 4,
+            2, 5, 3, 5, 4, 5, 5, 5, 6, 5,
+            3, 6, 4, 6, 5, 6,
+            4, 7
+        )
     }
 
     private val imageView = ImageView(context).apply {
@@ -51,6 +80,9 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
     private var clickFeedbackAnimator: ValueAnimator? = null
     private var currentDisposable: Disposable? = null
     private var isOverlayVisible = false
+    private var lastRequestedUri: Uri? = null
+    private var lastRequestedSizePx: Int = -1
+    private var hasRequestedAsset = false
 
     var currentX: Float = 240f
         private set
@@ -107,14 +139,20 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         cursorSizePx = (sizeDp * density).toInt().coerceIn(16, 128)
         hotspotAlignment = CursorPreferences.getHotspotAlignment(context)
 
-        imageView.layoutParams = (imageView.layoutParams as? LayoutParams)?.apply {
-            width = cursorSizePx
-            height = cursorSizePx
-        } ?: LayoutParams(cursorSizePx, cursorSizePx).apply {
-            gravity = Gravity.TOP or Gravity.START
+        val existingLp = imageView.layoutParams as? LayoutParams
+        if (existingLp == null || existingLp.width != cursorSizePx || existingLp.height != cursorSizePx) {
+            imageView.layoutParams = existingLp?.apply {
+                width = cursorSizePx
+                height = cursorSizePx
+            } ?: LayoutParams(cursorSizePx, cursorSizePx).apply {
+                gravity = Gravity.TOP or Gravity.START
+            }
         }
 
-        loadCursorAsset(CursorPreferences.getCustomCursorUri(context))
+        val customUri = CursorPreferences.getCustomCursorUri(context)
+        if (!hasRequestedAsset || lastRequestedUri != customUri || lastRequestedSizePx != cursorSizePx) {
+            loadCursorAsset(customUri)
+        }
         updatePosition(currentX, currentY)
     }
 
@@ -146,10 +184,15 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         currentDisposable = null
         (currentDrawable as? Animatable)?.stop()
 
+        hasRequestedAsset = true
+        lastRequestedUri = uri
+        lastRequestedSizePx = cursorSizePx
+
         val targetData: Any = uri ?: R.drawable.cursor
 
         val request = ImageRequest.Builder(context)
             .data(targetData)
+            .size(cursorSizePx)
             .target(
                 onSuccess = { drawable ->
                     applyCursorDrawable(drawable)
@@ -172,6 +215,7 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
     private fun loadDefaultBundledCursor() {
         val fallbackRequest = ImageRequest.Builder(context)
             .data(R.drawable.cursor)
+            .size(cursorSizePx)
             .target(
                 onSuccess = { drawable ->
                     applyCursorDrawable(drawable)
@@ -239,27 +283,6 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
 
         cached?.recycle()
 
-        // 16x16 pixel-art blueprint:
-        // '.' = transparent, '#' = dark plum border, 'P' = pastel pink body, 'H' = berry heart
-        val pattern = arrayOf(
-            "#...............",
-            "##..............",
-            "#P#.............",
-            "#PP#............",
-            "#PPP#...........",
-            "#PPPP#..........",
-            "#PPPPP#.........",
-            "#PPPPPP#........",
-            "#PPPPPPP#.......",
-            "#PPPPPPPP#......",
-            "#PPPPP####......",
-            "#PP#PP#.........",
-            "#P##PP#.........",
-            "##..#PP#........",
-            "#...#PP#........",
-            ".....##........."
-        )
-
         val bmp = Bitmap.createBitmap(cursorSizePx, cursorSizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val pixelSize = cursorSizePx / 16f
@@ -273,8 +296,8 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         val colorBody = 0xFFFFEAF5.toInt()   // Soft pastel pink/white
         val colorHeart = 0xFFD94680.toInt()  // Kawaii berry pink
 
-        for (row in pattern.indices) {
-            val line = pattern[row]
+        for (row in DEFAULT_CURSOR_PATTERN.indices) {
+            val line = DEFAULT_CURSOR_PATTERN[row]
             for (col in line.indices) {
                 val ch = line[col]
                 if (ch == '.') continue
@@ -290,17 +313,13 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         }
 
         // Draw a tiny cute berry heart on the pointer body
-        val heartPixels = listOf(
-            Pair(3, 4), Pair(5, 4),
-            Pair(2, 5), Pair(3, 5), Pair(4, 5), Pair(5, 5), Pair(6, 5),
-            Pair(3, 6), Pair(4, 6), Pair(5, 6),
-            Pair(4, 7)
-        )
         paint.color = colorHeart
-        for ((c, r) in heartPixels) {
-            val left = c * pixelSize
-            val top = r * pixelSize
+        var idx = 0
+        while (idx < HEART_PIXEL_COORDS.size) {
+            val left = HEART_PIXEL_COORDS[idx] * pixelSize
+            val top = HEART_PIXEL_COORDS[idx + 1] * pixelSize
             canvas.drawRect(left, top, left + pixelSize, top + pixelSize, paint)
+            idx += 2
         }
 
         defaultCursorBitmap = bmp
@@ -380,6 +399,9 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         clickFeedbackAnimator = null
         currentDisposable?.dispose()
         currentDisposable = null
+        hasRequestedAsset = false
+        lastRequestedUri = null
+        lastRequestedSizePx = -1
         pauseAnimation()
         imageView.setImageDrawable(null)
         currentDrawable = null

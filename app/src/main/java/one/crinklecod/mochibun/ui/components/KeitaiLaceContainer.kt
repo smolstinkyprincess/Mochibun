@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import one.crinklecod.mochibun.data.model.CardBorderStyle
+import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
 import one.crinklecod.mochibun.data.repository.currentCardBorderState
 import one.crinklecod.mochibun.ui.dialogs.PixelRibbonBow
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
@@ -82,6 +83,7 @@ fun KeitaiLaceContainer(
     beadFillColor: Color = PearlIvory,
     beadBorderColor: Color = borderColor,
     showCornerBows: Boolean = true,
+    showCornerDecoStamp: Boolean = true,
     bowWidth: Dp = 28.dp,
     bowHeight: Dp = 24.dp,
     allowCustomNineSlice: Boolean = true,
@@ -92,6 +94,8 @@ fun KeitaiLaceContainer(
     val activeBorderStyle = borderStyleOverride ?: borderState.style
     val customFrame = if (allowCustomNineSlice) borderState.frame else null
     val hasCustomBorder = allowCustomNineSlice && borderState.hasCustomBorder
+    val cornerStamp = if (showCornerDecoStamp) rememberCornerDecoStamp() else CornerDecoStamp.NONE
+    val hasCornerStamp = cornerStamp != CornerDecoStamp.NONE
 
     val frameModifier = if (customFrame != null) {
         val cardShape = RoundedCornerShape(cardCornerRadius)
@@ -328,6 +332,7 @@ fun KeitaiLaceContainer(
 
         if (showCornerBows && !hasCustomBorder) {
             for (spec in CornerBows) {
+                if (hasCornerStamp && spec.alignment == Alignment.TopEnd) continue
                 PixelRibbonBow(
                     modifier = Modifier
                         .align(spec.alignment)
@@ -337,6 +342,15 @@ fun KeitaiLaceContainer(
                     height = bowHeight
                 )
             }
+        }
+        if (hasCornerStamp) {
+            CornerDecoStampBadge(
+                stamp = cornerStamp,
+                size = 18.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-1).dp, y = (-1).dp)
+            )
         }
     }
 }

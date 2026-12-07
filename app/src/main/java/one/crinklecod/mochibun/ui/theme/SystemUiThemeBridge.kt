@@ -22,6 +22,7 @@ object SystemUiThemeBridge {
     const val EXTRA_ACCENT_DEEP = "EXTRA_ACCENT_DEEP"
     const val EXTRA_TRACK = "EXTRA_TRACK"
     const val EXTRA_SCRIM = "EXTRA_SCRIM"
+    const val EXTRA_SHOW_CELLULAR_ICON = "EXTRA_SHOW_CELLULAR_ICON"
 
     /**
      * The hook has no way to pull the theme, so a SystemUI restart is only healed by our next
@@ -31,6 +32,9 @@ object SystemUiThemeBridge {
 
     @Volatile
     private var lastSentColors: SystemUiColors? = null
+
+    @Volatile
+    private var lastSentShowCellularIcon: Boolean? = null
 
     @Volatile
     private var lastSentAtMs = 0L
@@ -66,7 +70,11 @@ object SystemUiThemeBridge {
 
     fun broadcastTheme(context: Context, palette: MochibunThemePalette, onlyIfChanged: Boolean = false) {
         val colors = systemUiColors(palette)
+        val showCellular = runCatching {
+            PreferencesManager.isShowCellularStatusIcon(context)
+        }.getOrDefault(PreferencesManager.DEFAULT_SHOW_CELLULAR_STATUS_ICON)
         if (onlyIfChanged && colors == lastSentColors &&
+            showCellular == lastSentShowCellularIcon &&
             SystemClock.elapsedRealtime() - lastSentAtMs < UNCHANGED_RESEND_MS
         ) {
             return
@@ -77,7 +85,8 @@ object SystemUiThemeBridge {
             container = colors.container,
             accentDeep = colors.accentDeep,
             track = colors.track,
-            scrim = colors.scrim
+            scrim = colors.scrim,
+            showCellularStatusIcon = showCellular
         )
     }
 
@@ -113,7 +122,8 @@ object SystemUiThemeBridge {
         container: Int,
         accentDeep: Int,
         track: Int,
-        scrim: Int
+        scrim: Int,
+        showCellularStatusIcon: Boolean = false
     ) {
         try {
             val intent = Intent(ACTION_THEME_CHANGED).apply {
@@ -123,15 +133,17 @@ object SystemUiThemeBridge {
                 putExtra(EXTRA_ACCENT_DEEP, accentDeep)
                 putExtra(EXTRA_TRACK, track)
                 putExtra(EXTRA_SCRIM, scrim)
+                putExtra(EXTRA_SHOW_CELLULAR_ICON, showCellularStatusIcon)
             }
             context.sendBroadcast(intent)
             lastSentColors = SystemUiColors(primary, container, accentDeep, track, scrim)
+            lastSentShowCellularIcon = showCellularStatusIcon
             lastSentAtMs = SystemClock.elapsedRealtime()
             if (BuildConfig.DEBUG) {
                 Log.d(
                     TAG,
-                    "Broadcasted theme colors: primary=#%08X container=#%08X accentDeep=#%08X track=#%08X scrim=#%08X".format(
-                        primary, container, accentDeep, track, scrim
+                    "Broadcasted theme colors: primary=#%08X container=#%08X accentDeep=#%08X track=#%08X scrim=#%08X showCellular=%s".format(
+                        primary, container, accentDeep, track, scrim, showCellularStatusIcon
                     )
                 )
             }

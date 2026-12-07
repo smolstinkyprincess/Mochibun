@@ -1,6 +1,7 @@
 package one.crinklecod.mochibun
 
 import one.crinklecod.mochibun.ui.screens.SETTINGS_HUB_DESTINATIONS
+import one.crinklecod.mochibun.ui.screens.settings.ABOUT_ROW_IDS
 import one.crinklecod.mochibun.ui.screens.settings.APPEARANCE_ROW_IDS
 import one.crinklecod.mochibun.ui.screens.settings.APPEARANCE_THEME_PACKS_ROW_IDS
 import one.crinklecod.mochibun.ui.screens.settings.BACKUP_RESTORE_ROW_IDS
@@ -26,8 +27,8 @@ import org.junit.Test
  * Enforces the 1-9 numeric keypad jump-key limit ([MAX_JUMP_ROWS] = 9) across all static
  * settings configuration screens using their worst-case (all conditional rows visible) counts.
  *
- * Excludes non-focusable static info screens (`AboutMochibunScreen`) and dynamic scroll lists
- * (`LidLedLibrary` and `LidAppLedRulesScreen`, whose length depends on user animations/apps).
+ * Excludes dynamic scroll lists (`LidLedLibrary` and `LidAppLedRulesScreen`, whose length
+ * depends on user animations/apps).
  */
 class SettingsRowLimitsTest {
 
@@ -70,7 +71,8 @@ class SettingsRowLimitsTest {
             isSystemMonitorEnabled = true
         ),
         "PermissionsRootSettingsScreen" to permissionsRowIds(showRootOptions = true),
-        "MagiskRootLsposedSettingsScreen" to MAGISK_ROOT_LSPOSED_ROW_IDS
+        "MagiskRootLsposedSettingsScreen" to MAGISK_ROOT_LSPOSED_ROW_IDS,
+        "AboutMochibunScreen" to ABOUT_ROW_IDS
     )
 
     @Test

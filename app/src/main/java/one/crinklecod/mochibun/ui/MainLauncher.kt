@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -42,7 +44,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
+import one.crinklecod.mochibun.ui.components.KeitaiMannerModeToastPill
+import one.crinklecod.mochibun.ui.components.MANNER_MODE_TOAST_DURATION_MS
+import one.crinklecod.mochibun.ui.components.MannerModeToastState
 import one.crinklecod.mochibun.ui.components.WallpaperOverlay
+import one.crinklecod.mochibun.ui.components.shouldDisplayMannerModeToast
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_MASCOT
 import one.crinklecod.mochibun.core.keypad.LauncherKeypadState
 import one.crinklecod.mochibun.core.keypad.PET_PILL_AUTO_CLOSE_MS
@@ -262,19 +268,15 @@ fun MainLauncher(
     val favoriteItems = launcherVm.favoriteItems
 
     val favoriteItemCount = favoriteItems.size
-    var selectedFavoriteIndex by nav.selectedFavoriteIndexState
-    var savedFavoriteIndexOnHome by nav.savedFavoriteIndexOnHomeState
     val homeTracker = nav.homeTracker
     var selectedDrawerIndex by nav.selectedDrawerIndexState
     var drawerRailFocused by nav.drawerRailFocusedState
     var drawerRailHoveredLetter by nav.drawerRailHoveredLetterState
-    // Home focus area: 0 = FavoritesCard row, 1 = StatusCard (launcher options / page switcher)
-    var homeFocusArea by nav.homeFocusAreaState
-    // Mochibunny pet pill: non-modal overlay flag, selected option, auto-close timer key, and reaction
-    var isPetPillOpen by nav.isPetPillOpenState
-    var petPillSelection by remember { mutableIntStateOf(PET_PILL_FEED) }
-    var petPillInteractionTick by remember { mutableIntStateOf(0) }
-    var showPetStats by remember { mutableStateOf(false) }
+    // Mochibunny pet pill: selection, auto-close timer tick, and stats toggle live in MutableState
+    // containers without `by` reads here so D-pad/pill ticks never recompose the root.
+    val petPillSelectionState = remember { mutableIntStateOf(PET_PILL_FEED) }
+    val petPillInteractionTickState = remember { mutableIntStateOf(0) }
+    val showPetStatsState = remember { mutableStateOf(false) }
     var mascotReaction by remember { mutableStateOf(MascotReaction()) }
 
     // 0 = center not pressed, 1 = pressed, 2 = held long (menu already opened)
@@ -305,26 +307,26 @@ fun MainLauncher(
     fun openPetPillModal() {
         if (activeModal != null || drawerOpen) return
         PetManager.refresh()
-        homeFocusArea = HOME_FOCUS_MASCOT
-        petPillSelection = PET_PILL_FEED
-        showPetStats = false
-        petPillInteractionTick++
-        isPetPillOpen = true
+        nav.homeFocusArea = HOME_FOCUS_MASCOT
+        petPillSelectionState.intValue = PET_PILL_FEED
+        showPetStatsState.value = false
+        petPillInteractionTickState.intValue++
+        nav.isPetPillOpen = true
     }
 
     // Back, tap outside, or the auto-close timer: closes the pill without moving current Home focus
     // (so timer expiry never yanks focus back up if the user scrolled down to Favorites).
     fun closePetPillModal() {
-        if (!isPetPillOpen) return
-        isPetPillOpen = false
-        showPetStats = false
+        if (!nav.isPetPillOpen) return
+        nav.isPetPillOpen = false
+        showPetStatsState.value = false
     }
 
     fun runPetPillOption(index: Int) {
-        if (!isPetPillOpen) return
-        homeFocusArea = HOME_FOCUS_MASCOT
-        petPillSelection = index
-        petPillInteractionTick++
+        if (!nav.isPetPillOpen) return
+        nav.homeFocusArea = HOME_FOCUS_MASCOT
+        petPillSelectionState.intValue = index
+        petPillInteractionTickState.intValue++
         val kind = when (index) {
             PET_PILL_FEED -> when (PetManager.tryFeed()) {
                 FeedResult.FED -> {
@@ -340,7 +342,7 @@ fun MainLauncher(
                 MascotReactionKind.PETTED
             }
             else -> {
-                showPetStats = true
+                showPetStatsState.value = true
                 MascotReactionKind.CHAT
             }
         }
@@ -348,14 +350,16 @@ fun MainLauncher(
     }
 
     // Clear showPetStats whenever the pill closes
-    LaunchedEffect(isPetPillOpen) {
-        if (!isPetPillOpen) showPetStats = false
+    LaunchedEffect(nav) {
+        snapshotFlow { nav.isPetPillOpen }.collect { open ->
+            if (!open) showPetStatsState.value = false
+        }
     }
 
     // Close the pill if Home becomes inactive (modal opened, drawer opened, or pager swiping away)
     LaunchedEffect(isHomeScreenActive) {
         if (!isHomeScreenActive) {
-            isPetPillOpen = false
+            nav.isPetPillOpen = false
         }
     }
 
@@ -377,11 +381,14 @@ fun MainLauncher(
     }
 
     // Auto-close after PET_PILL_AUTO_CLOSE_MS without a key or tap (every interaction bumps the tick)
-    LaunchedEffect(isPetPillOpen, petPillInteractionTick) {
-        if (isPetPillOpen) {
-            delay(PET_PILL_AUTO_CLOSE_MS)
-            closePetPillModal()
-        }
+    LaunchedEffect(nav) {
+        snapshotFlow { nav.isPetPillOpen to petPillInteractionTickState.intValue }
+            .collectLatest { (open, _) ->
+                if (open) {
+                    delay(PET_PILL_AUTO_CLOSE_MS)
+                    closePetPillModal()
+                }
+            }
     }
 
     // Process-wide clamshell sequences from ClamshellManager so MainActivity never misses a close
@@ -401,14 +408,14 @@ fun MainLauncher(
             handledCloseSeq = lidCloseSeq
             if (playSnap) SoundEffectManager.playSnap(context)
             VirtualCursorService.hideCursor()
-            isPetPillOpen = false
+            nav.isPetPillOpen = false
             activeModal = null
             drawerOpen = false
             centerKeyState = 0
             poundKeyState = 0
             t9State.t9Key = null
             t9State.t9Time = 0L
-            homeFocusArea = if (favoriteItemCount > 0) 0 else 1
+            nav.homeFocusArea = if (favoriteItemCount > 0) 0 else 1
             pendingTargetPage = 1
             pagerState.scrollToPage(1)
         }
@@ -418,7 +425,7 @@ fun MainLauncher(
     LaunchedEffect(screenOffResetCount) {
         if (screenOffResetCount > 0) {
             VirtualCursorService.hideCursor()
-            isPetPillOpen = false
+            nav.isPetPillOpen = false
             activeModal = null
             drawerOpen = false
             drawerRailFocused = false
@@ -426,7 +433,7 @@ fun MainLauncher(
             poundKeyState = 0
             t9State.t9Key = null
             t9State.t9Time = 0L
-            homeFocusArea = if (favoriteItemCount > 0) 0 else 1
+            nav.homeFocusArea = if (favoriteItemCount > 0) 0 else 1
             pendingTargetPage = 1
             pagerState.scrollToPage(1)
         }
@@ -522,30 +529,30 @@ fun MainLauncher(
             homeTracker.wasActive = true
             homeTracker.settledTimestamp = SystemClock.uptimeMillis()
             val liveFavCount = launcherVm.favoriteItems.size
-            selectedFavoriteIndex = savedFavoriteIndexOnHome.coerceIn(
+            nav.selectedFavoriteIndex = nav.savedFavoriteIndexOnHome.coerceIn(
                 0,
                 (liveFavCount - 1).coerceAtLeast(0)
             )
             if (liveFavCount > 0) {
-                homeFocusArea = 0
+                nav.homeFocusArea = 0
             }
         }
     }
 
     LaunchedEffect(favoriteItemCount) {
         val liveFavCount = launcherVm.favoriteItems.size
-        selectedFavoriteIndex = selectedFavoriteIndex.coerceIn(
+        nav.selectedFavoriteIndex = nav.selectedFavoriteIndex.coerceIn(
             0,
             (liveFavCount - 1).coerceAtLeast(0)
         )
-        savedFavoriteIndexOnHome = savedFavoriteIndexOnHome.coerceIn(
+        nav.savedFavoriteIndexOnHome = nav.savedFavoriteIndexOnHome.coerceIn(
             0,
             (liveFavCount - 1).coerceAtLeast(0)
         )
         if (liveFavCount == 0) {
-            homeFocusArea = 1
-        } else if (homeFocusArea == 1) {
-            homeFocusArea = 0
+            nav.homeFocusArea = 1
+        } else if (nav.homeFocusArea == 1) {
+            nav.homeFocusArea = 0
         }
     }
 
@@ -622,8 +629,8 @@ fun MainLauncher(
             }
         } else if (isHomeScreenActive) {
             val favItems = launcherVm.favoriteItems
-            if (homeFocusArea == 0 && favItems.isNotEmpty()) {
-                when (val item = favItems.getOrNull(selectedFavoriteIndex)) {
+            if (nav.homeFocusArea == 0 && favItems.isNotEmpty()) {
+                when (val item = favItems.getOrNull(nav.selectedFavoriteIndex)) {
                     is FavoriteSlotItem.App -> {
                         activeModal = ActiveModal.AppAction(item.app)
                     }
@@ -632,11 +639,6 @@ fun MainLauncher(
                     }
                     null -> {}
                 }
-            } else if (homeFocusArea == 2) {
-                selectedDrawerIndex = 0
-                drawerOpen = true
-            } else {
-                activeModal = ActiveModal.SettingsHub
             }
         }
     }
@@ -657,7 +659,7 @@ fun MainLauncher(
     // "Open Quick Memo" key remap action (MainActivity.EXTRA_OPEN_QUICK_MEMO): show it over Home
     LaunchedEffect(quickMemoRequestCount) {
         if (quickMemoRequestCount > 0) {
-            isPetPillOpen = false
+            nav.isPetPillOpen = false
             drawerOpen = false
             poundKeyState = 0
             activeModal = ActiveModal.QuickMemo
@@ -689,23 +691,35 @@ fun MainLauncher(
     // pressed again while already sitting on Home, it opens the app drawer instead
     LaunchedEffect(homePressCount) {
         if (homePressCount > 0 && homePressedWhileVisible && isHomeScreenActive) {
-            if (isPetPillOpen && homeFocusArea == HOME_FOCUS_MASCOT) {
+            if (nav.isPetPillOpen && nav.homeFocusArea == HOME_FOCUS_MASCOT) {
                 closePetPillModal()
             } else {
-                isPetPillOpen = false
+                nav.isPetPillOpen = false
                 selectedDrawerIndex = 0
                 drawerOpen = true
             }
         } else if (homePressCount > 0) {
-            isPetPillOpen = false
+            nav.isPetPillOpen = false
             drawerOpen = false
             activeModal = null
             poundKeyState = 0
-            homeFocusArea = if (favoriteItemCount > 0) 0 else 1
+            nav.homeFocusArea = if (favoriteItemCount > 0) 0 else 1
             pendingTargetPage = 1
             scope.launch {
                 pagerState.animateScrollToPage(1)
             }
+        }
+    }
+
+    var mannerModeToast by remember { mutableStateOf<MannerModeToastState?>(null) }
+    LaunchedEffect(mannerModeToast?.sequence, isHomeScreenActive) {
+        if (!isHomeScreenActive) {
+            if (mannerModeToast != null) mannerModeToast = null
+            return@LaunchedEffect
+        }
+        if (mannerModeToast != null) {
+            delay(MANNER_MODE_TOAST_DURATION_MS)
+            mannerModeToast = null
         }
     }
 
@@ -716,10 +730,16 @@ fun MainLauncher(
             context = context,
             onOpenContextAction = openContextActionForCurrentFocus,
             onOpenPetPill = ::openPetPillModal,
-            onSetPetPillSelection = { index -> petPillSelection = index },
+            onSetPetPillSelection = { index -> petPillSelectionState.intValue = index },
             onActivatePetPillOption = ::runPetPillOption,
             onClosePetPill = ::closePetPillModal,
-            onPetPillInteractionTick = { petPillInteractionTick++ }
+            onPetPillInteractionTick = { petPillInteractionTickState.intValue++ },
+            onMannerModeChangedCallback = { ringerMode ->
+                mannerModeToast = MannerModeToastState(
+                    ringerMode = ringerMode,
+                    sequence = (mannerModeToast?.sequence ?: 0) + 1
+                )
+            }
         )
     }
 
@@ -728,7 +748,7 @@ fun MainLauncher(
     val keyHandler = rememberLauncherKeyHandler(context, scope, nav, listState, keypadActions)
 
     fun getCurrentKeypadState(): LauncherKeypadState =
-        nav.buildKeypadState(isHomeScreenActive, launcherVm, petPillSelection)
+        nav.buildKeypadState(isHomeScreenActive, launcherVm, petPillSelectionState.intValue)
 
     LauncherKeyEventInterceptorEffect(keyHandler, ::getCurrentKeypadState)
 
@@ -798,53 +818,53 @@ fun MainLauncher(
                 snapshotFlow { pagerState.currentPage }.collect { keyboardController?.hide() }
             }
 
-            val onHomeHeaderClick = remember {
+            val onHomeHeaderClick = remember(nav) {
                 {
-                    homeFocusArea = 1
+                    nav.homeFocusArea = 1
                     activeModal = ActiveModal.SettingsHub
                 }
             }
-            val onHomeHeaderLongClick = remember {
+            val onHomeHeaderLongClick = remember(nav) {
                 {
-                    homeFocusArea = 1
+                    nav.homeFocusArea = 1
                     activeModal = ActiveModal.SettingsHub
                 }
             }
-            val onHomeAppClick: (LauncherApp) -> Unit = remember(favoriteItems) {
+            val onHomeAppClick: (LauncherApp) -> Unit = remember(nav, favoriteItems) {
                 { app ->
                     launcherVm.recordAppLaunch(app.packageName)
                     val appIdx = favoriteItems.indexOfFirst {
                         it is FavoriteSlotItem.App && it.app.packageName == app.packageName
                     }
                     if (appIdx != -1) {
-                        homeFocusArea = 0
-                        selectedFavoriteIndex = appIdx
-                        savedFavoriteIndexOnHome = appIdx
+                        nav.homeFocusArea = 0
+                        nav.selectedFavoriteIndex = appIdx
+                        nav.savedFavoriteIndexOnHome = appIdx
                     }
                 }
             }
-            val onHomeAppLongClick: (LauncherApp) -> Unit = remember(favoriteItems) {
+            val onHomeAppLongClick: (LauncherApp) -> Unit = remember(nav, favoriteItems) {
                 { app ->
                     val appIdx = favoriteItems.indexOfFirst {
                         it is FavoriteSlotItem.App && it.app.packageName == app.packageName
                     }
                     if (appIdx != -1) {
-                        homeFocusArea = 0
-                        selectedFavoriteIndex = appIdx
-                        savedFavoriteIndexOnHome = appIdx
+                        nav.homeFocusArea = 0
+                        nav.selectedFavoriteIndex = appIdx
+                        nav.savedFavoriteIndexOnHome = appIdx
                     }
                     activeModal = ActiveModal.AppAction(app)
                 }
             }
-            val onHomeFolderClick: (FavoriteFolder) -> Unit = remember(favoriteItems) {
+            val onHomeFolderClick: (FavoriteFolder) -> Unit = remember(nav, favoriteItems) {
                 { folder ->
                     val folderIdx = favoriteItems.indexOfFirst {
                         it is FavoriteSlotItem.Folder && it.folder.id == folder.id
                     }
                     if (folderIdx != -1) {
-                        homeFocusArea = 0
-                        selectedFavoriteIndex = folderIdx
-                        savedFavoriteIndexOnHome = folderIdx
+                        nav.homeFocusArea = 0
+                        nav.selectedFavoriteIndex = folderIdx
+                        nav.savedFavoriteIndexOnHome = folderIdx
                     }
                     activeModal = ActiveModal.FolderView(
                         folderId = folder.id,
@@ -853,15 +873,15 @@ fun MainLauncher(
                     )
                 }
             }
-            val onHomeFolderLongClick: (FavoriteFolder) -> Unit = remember(favoriteItems) {
+            val onHomeFolderLongClick: (FavoriteFolder) -> Unit = remember(nav, favoriteItems) {
                 { folder ->
                     val folderIdx = favoriteItems.indexOfFirst {
                         it is FavoriteSlotItem.Folder && it.folder.id == folder.id
                     }
                     if (folderIdx != -1) {
-                        homeFocusArea = 0
-                        selectedFavoriteIndex = folderIdx
-                        savedFavoriteIndexOnHome = folderIdx
+                        nav.homeFocusArea = 0
+                        nav.selectedFavoriteIndex = folderIdx
+                        nav.savedFavoriteIndexOnHome = folderIdx
                     }
                     activeModal = ActiveModal.FolderAction(folder)
                 }
@@ -870,6 +890,47 @@ fun MainLauncher(
                 {
                     selectedDrawerIndex = 0
                     drawerOpen = true
+                }
+            }
+            val selectedFavoriteIndexProvider = remember(nav) { { nav.selectedFavoriteIndex } }
+            val homeFocusAreaProvider = remember(nav) { { nav.homeFocusArea } }
+            val isPetPillOpenProvider = remember(nav) { { nav.isPetPillOpen } }
+            val petPillSelectionProvider = remember(petPillSelectionState) { { petPillSelectionState.intValue } }
+            val showPetStatsProvider = remember(showPetStatsState) { { showPetStatsState.value } }
+            val onHomeMascotClick = remember(nav) {
+                {
+                    if (nav.isPetPillOpen) closePetPillModal() else openPetPillModal()
+                }
+            }
+            val onHomePetPillOptionClick: (Int) -> Unit = remember {
+                { index -> runPetPillOption(index) }
+            }
+            val onHomeDismissPetPill = remember {
+                { closePetPillModal() }
+            }
+            val onHomeNavigateToStats = remember(nav, scope) {
+                {
+                    nav.savedFavoriteIndexOnHome = nav.selectedFavoriteIndex
+                    pendingTargetPage = 0
+                    scope.launch { pagerState.animateScrollToPage(0) }
+                    Unit
+                }
+            }
+            val onHomeNavigateToNotifications = remember(nav, scope) {
+                {
+                    nav.savedFavoriteIndexOnHome = nav.selectedFavoriteIndex
+                    pendingTargetPage = 2
+                    scope.launch { pagerState.animateScrollToPage(2) }
+                    Unit
+                }
+            }
+            val onHomeFavoritePageChange: (Int) -> Unit = remember(nav, favoriteItems) {
+                { favPage ->
+                    // Swipe / page-dot tap: select the first slot of that page so the
+                    // D-pad continues from where the card is now showing.
+                    val firstIdx = firstFavoriteIndexOfPage(favPage, favoriteItems.size)
+                    nav.selectedFavoriteIndex = firstIdx
+                    nav.savedFavoriteIndexOnHome = firstIdx
                 }
             }
 
@@ -910,7 +971,7 @@ fun MainLauncher(
                                 cardRoundness = cardRoundness,
                                 isActivePage = isWidgetPageActive,
                                 onNavigateHome = {
-                                    savedFavoriteIndexOnHome = 0
+                                    nav.savedFavoriteIndexOnHome = 0
                                     pendingTargetPage = 1
                                     scope.launch { pagerState.animateScrollToPage(1) }
                                 },
@@ -927,20 +988,18 @@ fun MainLauncher(
                                 context = context,
                                 favoriteItems = favoriteItems,
                                 userName = userName,
-                                selectedFavoriteIndex = selectedFavoriteIndex,
+                                selectedFavoriteIndexProvider = selectedFavoriteIndexProvider,
                                 folderIconRefreshKey = launcherVm.folderIconRefreshKey,
-                                homeFocusArea = homeFocusArea,
+                                homeFocusAreaProvider = homeFocusAreaProvider,
                                 isHomeScreenActive = isHomeScreenActive,
                                 isHomeVisible = isHomeVisible,
-                                isPetPillOpen = isPetPillOpen,
-                                petPillSelection = petPillSelection,
-                                showPetStats = showPetStats,
+                                isPetPillOpenProvider = isPetPillOpenProvider,
+                                petPillSelectionProvider = petPillSelectionProvider,
+                                showPetStatsProvider = showPetStatsProvider,
                                 mascotReaction = mascotReaction,
-                                onMascotClick = {
-                                    if (isPetPillOpen) closePetPillModal() else openPetPillModal()
-                                },
-                                onPetPillOptionClick = { index -> runPetPillOption(index) },
-                                onDismissPetPill = { closePetPillModal() },
+                                onMascotClick = onHomeMascotClick,
+                                onPetPillOptionClick = onHomePetPillOptionClick,
+                                onDismissPetPill = onHomeDismissPetPill,
                                 onHeaderClick = onHomeHeaderClick,
                                 onHeaderLongClick = onHomeHeaderLongClick,
                                 onAppClick = onHomeAppClick,
@@ -948,23 +1007,9 @@ fun MainLauncher(
                                 onFolderClick = onHomeFolderClick,
                                 onFolderLongClick = onHomeFolderLongClick,
                                 onOpenDrawer = onHomeOpenDrawer,
-                                onNavigateToStats = {
-                                    savedFavoriteIndexOnHome = selectedFavoriteIndex
-                                    pendingTargetPage = 0
-                                    scope.launch { pagerState.animateScrollToPage(0) }
-                                },
-                                onNavigateToNotifications = {
-                                    savedFavoriteIndexOnHome = selectedFavoriteIndex
-                                    pendingTargetPage = 2
-                                    scope.launch { pagerState.animateScrollToPage(2) }
-                                },
-                                onFavoritePageChange = { page ->
-                                    // Swipe / page-dot tap: select the first slot of that page so the
-                                    // D-pad continues from where the card is now showing.
-                                    val firstIdx = firstFavoriteIndexOfPage(page, favoriteItems.size)
-                                    selectedFavoriteIndex = firstIdx
-                                    savedFavoriteIndexOnHome = firstIdx
-                                }
+                                onNavigateToStats = onHomeNavigateToStats,
+                                onNavigateToNotifications = onHomeNavigateToNotifications,
+                                onFavoritePageChange = onHomeFavoritePageChange
                             )
                         }
                     }
@@ -984,7 +1029,7 @@ fun MainLauncher(
                                 cardRoundness = cardRoundness,
                                 isActivePage = isNotificationPageActive,
                                 onNavigateHome = {
-                                    savedFavoriteIndexOnHome = 0
+                                    nav.savedFavoriteIndexOnHome = 0
                                     pendingTargetPage = 1
                                     scope.launch { pagerState.animateScrollToPage(1) }
                                 }
@@ -994,6 +1039,15 @@ fun MainLauncher(
                         }
                     }
                 }
+            }
+
+            if (shouldDisplayMannerModeToast(mannerModeToast, isHomeScreenActive)) {
+                KeitaiMannerModeToastPill(
+                    ringerMode = mannerModeToast!!.ringerMode,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 14.dp, end = 14.dp, bottom = 60.dp)
+                )
             }
 
             LauncherModalHost(

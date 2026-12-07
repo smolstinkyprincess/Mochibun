@@ -187,7 +187,8 @@ internal class LauncherNavigationKeypadActions(
     private val onSetPetPillSelection: (Int) -> Unit,
     private val onActivatePetPillOption: (Int) -> Unit,
     private val onClosePetPill: () -> Unit,
-    private val onPetPillInteractionTick: () -> Unit
+    private val onPetPillInteractionTick: () -> Unit,
+    private val onMannerModeChangedCallback: (Int) -> Unit = {}
 ) : LauncherKeypadActions {
     override fun setDrawerOpen(open: Boolean) {
         nav.drawerOpen = open
@@ -233,6 +234,7 @@ internal class LauncherNavigationKeypadActions(
     override fun activatePetPillOption(index: Int) = onActivatePetPillOption(index)
     override fun closePetPill() = onClosePetPill()
     override fun onPetPillInteraction() = onPetPillInteractionTick()
+    override fun onMannerModeChanged(ringerMode: Int) = onMannerModeChangedCallback(ringerMode)
 }
 
 @Composable

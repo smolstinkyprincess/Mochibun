@@ -17,6 +17,8 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.getPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import one.crinklecod.mochibun.data.repository.LidAnimationSlot
+import one.crinklecod.mochibun.data.repository.LidLedAnimationRepository
 
 /**
  * Outer lid LED switches, colour, and the notification / charging animation slots.
@@ -52,6 +54,14 @@ internal object LidLedPrefs {
             KEY_LID_LED_COLOR,
             DEFAULT_LID_LED_COLOR
         ) ?: DEFAULT_LID_LED_COLOR
+        LidLedAnimationRepository.onActiveIdPreferenceUpdated(
+            LidAnimationSlot.NOTIFICATION,
+            prefs.getString(KEY_LID_LED_NOTIFICATION_ANIMATION_ID, "") ?: ""
+        )
+        LidLedAnimationRepository.onActiveIdPreferenceUpdated(
+            LidAnimationSlot.CHARGING,
+            prefs.getString(KEY_LID_LED_CHARGING_ANIMATION_ID, "") ?: ""
+        )
     }
 
     fun isLidLedEnabled(context: Context): Boolean {
@@ -95,6 +105,7 @@ internal object LidLedPrefs {
 
     fun setLidLedNotificationAnimationId(context: Context, id: String) {
         getPrefs(context).edit().putString(KEY_LID_LED_NOTIFICATION_ANIMATION_ID, id).apply()
+        LidLedAnimationRepository.onActiveIdPreferenceUpdated(LidAnimationSlot.NOTIFICATION, id)
     }
 
     fun getLidLedChargingAnimationId(context: Context): String =
@@ -102,6 +113,7 @@ internal object LidLedPrefs {
 
     fun setLidLedChargingAnimationId(context: Context, id: String) {
         getPrefs(context).edit().putString(KEY_LID_LED_CHARGING_ANIMATION_ID, id).apply()
+        LidLedAnimationRepository.onActiveIdPreferenceUpdated(LidAnimationSlot.CHARGING, id)
     }
 
     fun setAppLedRule(context: Context, rule: LidAppLedRule) {

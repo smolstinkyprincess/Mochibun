@@ -1,13 +1,16 @@
 package one.crinklecod.mochibun
 
 import android.content.Context
+import android.media.AudioManager
 import android.view.KeyEvent
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_CLOCK
+import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_DRAWER_HANDLE
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_FAVORITES
+import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_HEADER
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_MASCOT
 import one.crinklecod.mochibun.core.keypad.HomeTransitionTracker
 import one.crinklecod.mochibun.core.keypad.LauncherKeypadActions
@@ -39,10 +42,13 @@ private class RecordingActions : LauncherKeypadActions {
     val focusAreas = mutableListOf<Int>()
     val favoriteIndices = mutableListOf<Int>()
     val drawerOpenCalls = mutableListOf<Boolean>()
+    val mannerModeChanges = mutableListOf<Int>()
     var opened = 0
     var closed = 0
     var interactions = 0
     var dismissed = 0
+    var contextActions = 0
+    var launcherMenuOpens = 0
 
     override fun setDrawerOpen(open: Boolean) { drawerOpenCalls += open }
     override fun setSelectedDrawerIndex(index: Int) {}
@@ -51,9 +57,9 @@ private class RecordingActions : LauncherKeypadActions {
     override fun setSavedFavoriteIndexOnHome(index: Int) {}
     override fun setPendingTargetPage(page: Int?) {}
     override fun setCenterKeyState(state: Int) {}
-    override fun openContextActionForCurrentFocus() {}
+    override fun openContextActionForCurrentFocus() { contextActions++ }
     override fun openFolder(folderId: String) {}
-    override fun openLauncherMenu() {}
+    override fun openLauncherMenu() { launcherMenuOpens++ }
     override fun openSpeedDial(digit: Int) {}
     override fun dismissModal() { dismissed++ }
     override fun openPetPill() { opened++ }
@@ -61,6 +67,7 @@ private class RecordingActions : LauncherKeypadActions {
     override fun activatePetPillOption(index: Int) { activated += index }
     override fun closePetPill() { closed++ }
     override fun onPetPillInteraction() { interactions++ }
+    override fun onMannerModeChanged(ringerMode: Int) { mannerModeChanges += ringerMode }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -284,5 +291,82 @@ class LauncherKeyHandlerTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER, state())
         send(KeyEvent.KEYCODE_1, KeyEvent.ACTION_DOWN, state())
         assertEquals(3, actions.interactions)
+    }
+
+    // ── Home Star (*) Routing & Manner Mode ────────────────────────────────
+
+    @Test
+    fun starTapAndHoldOnFavorite_opensContextActionWithoutCyclingMannerMode() {
+        val favoriteState = state(
+            pillOpen = false,
+            homeFocusArea = HOME_FOCUS_FAVORITES,
+            favoriteItemCount = 3,
+            selectedFavoriteIndex = 1
+        )
+
+        assertEquals(true to true, press(KeyEvent.KEYCODE_STAR, favoriteState))
+        assertEquals(1, actions.contextActions)
+        assertEquals(0, actions.launcherMenuOpens)
+        assertTrue(actions.mannerModeChanges.isEmpty())
+
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, favoriteState, repeat = 0))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, favoriteState, repeat = 1))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, favoriteState))
+        assertEquals(2, actions.contextActions)
+        assertEquals(0, actions.launcherMenuOpens)
+        assertTrue(actions.mannerModeChanges.isEmpty())
+    }
+
+    @Test
+    fun starTapOnNonFavoriteHomeFocus_doesNotOpenSettingsOrContextAction_andConsumesRelease() {
+        val nonFavoriteStates = listOf(
+            state(pillOpen = false, homeFocusArea = HOME_FOCUS_MASCOT, favoriteItemCount = 3),
+            state(pillOpen = false, homeFocusArea = HOME_FOCUS_CLOCK, favoriteItemCount = 3),
+            state(pillOpen = false, homeFocusArea = HOME_FOCUS_HEADER, favoriteItemCount = 3),
+            state(pillOpen = false, homeFocusArea = HOME_FOCUS_DRAWER_HANDLE, favoriteItemCount = 3),
+            state(pillOpen = false, homeFocusArea = HOME_FOCUS_FAVORITES, favoriteItemCount = 0)
+        )
+
+        for (s in nonFavoriteStates) {
+            assertEquals("area ${s.homeFocusArea}", true to true, press(KeyEvent.KEYCODE_STAR, s))
+        }
+        assertEquals(0, actions.contextActions)
+        assertEquals(0, actions.launcherMenuOpens)
+        assertTrue(actions.drawerOpenCalls.isEmpty())
+        assertTrue(actions.mannerModeChanges.isEmpty())
+    }
+
+    @Test
+    fun starHoldOnNonFavoriteHomeFocus_cyclesMannerModeWithoutSettingsHubOrUnhandledRelease() {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+
+        val mascotState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_MASCOT, favoriteItemCount = 3)
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 0))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 1))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, mascotState))
+
+        val headerState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_HEADER, favoriteItemCount = 3)
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, headerState, repeat = 0))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, headerState, repeat = 1))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, headerState))
+
+        val clockState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_CLOCK, favoriteItemCount = 3)
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, clockState, repeat = 0))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, clockState, repeat = 1))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, clockState))
+
+        assertEquals(0, actions.contextActions)
+        assertEquals(0, actions.launcherMenuOpens)
+        assertTrue(actions.drawerOpenCalls.isEmpty())
+        assertEquals(
+            listOf(
+                AudioManager.RINGER_MODE_VIBRATE,
+                AudioManager.RINGER_MODE_SILENT,
+                AudioManager.RINGER_MODE_NORMAL
+            ),
+            actions.mannerModeChanges
+        )
+        assertEquals(AudioManager.RINGER_MODE_NORMAL, audioManager.ringerMode)
     }
 }

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.view.KeyEvent
 import kotlinx.coroutines.flow.StateFlow
 import one.crinklecod.mochibun.core.util.MochibunSystemActions
+import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
 import one.crinklecod.mochibun.data.prefs.HomeMascotSize
 import one.crinklecod.mochibun.data.prefs.LidOpenAction
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
@@ -70,6 +71,8 @@ class SettingsHubStressContractTest {
             "subDisplayTicker" to PreferencesManager.isSubDisplayTickerEnabled,
             "subDisplayTickerDark" to PreferencesManager.isSubDisplayTickerDark,
             "homeMascotSize" to PreferencesManager.homeMascotSize,
+            "cornerDecoStamp" to PreferencesManager.cornerDecoStamp,
+            "showCellularStatusIcon" to PreferencesManager.showCellularStatusIcon,
             "fontFamily" to PreferencesManager.themeFontFamily,
             "folderScatter" to PreferencesManager.isFolderScatterLayout,
             "lidOpenAction" to PreferencesManager.lidOpenAction,
@@ -121,6 +124,12 @@ class SettingsHubStressContractTest {
             },
             "homeMascotSize" to {
                 PreferencesManager.setHomeMascotSize(context, PreferencesManager.homeMascotSize.value.next())
+            },
+            "cornerDecoStamp" to {
+                PreferencesManager.setCornerDecoStamp(context, PreferencesManager.cornerDecoStamp.value.next())
+            },
+            "showCellularStatusIcon" to {
+                PreferencesManager.setShowCellularStatusIcon(context, !PreferencesManager.showCellularStatusIcon.value)
             },
             "lidOpenAction" to {
                 PreferencesManager.setLidOpenAction(context, PreferencesManager.lidOpenAction.value.next())
@@ -252,6 +261,7 @@ class SettingsHubStressContractTest {
         // Cyclic steppers (D-pad Left/Right) must come back around, so paired RIGHT/LEFT presses
         // in the stress harness leave the value unchanged.
         HomeMascotSize.entries.forEach { assertEquals(it, it.next().previous()) }
+        CornerDecoStamp.entries.forEach { assertEquals(it, it.next().previous()) }
         LidOpenAction.entries.forEach { assertEquals(it, it.next().previous()) }
     }
 
@@ -457,8 +467,20 @@ class SettingsHubStressContractTest {
             appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false)
                 .contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceGreetingTickerRowId.QUICK_MEMO_PIN.id)
         )
-        assertEquals(7, appearanceWallpaperDecoRowIds(hasCustomWallpaper = true, hasCustomMascot = true).size)
-        assertEquals(3, appearanceWidgetsCardsRowIds(isSystemMonitorEnabled = true).size)
+        assertEquals(9, appearanceWallpaperDecoRowIds(hasCustomWallpaper = true, hasCustomMascot = true).size)
+        assertTrue(
+            appearanceWallpaperDecoRowIds(hasCustomWallpaper = false, hasCustomMascot = false)
+                .contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceWallpaperDecoRowId.CUSTOM_STICKERS.id)
+        )
+        assertTrue(
+            appearanceWallpaperDecoRowIds(hasCustomWallpaper = false, hasCustomMascot = false)
+                .contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceWallpaperDecoRowId.CORNER_DECO_STAMP.id)
+        )
+        assertEquals(4, appearanceWidgetsCardsRowIds(isSystemMonitorEnabled = true).size)
+        assertTrue(
+            appearanceWidgetsCardsRowIds(isSystemMonitorEnabled = false)
+                .contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceWidgetsCardsRowId.STATUS_BAR_CELLULAR_ICON.id)
+        )
 
         val nav = SettingsNavigationState(SettingsDestination.Hub)
         nav.navigateTo(SettingsDestination.Appearance, fromFocusIndex = 0)

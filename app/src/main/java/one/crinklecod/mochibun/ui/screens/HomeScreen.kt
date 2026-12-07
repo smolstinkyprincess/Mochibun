@@ -49,6 +49,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -58,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import one.crinklecod.mochibun.core.sound.SoundEffect
 import one.crinklecod.mochibun.core.sound.SoundEffectManager
+import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
 import one.crinklecod.mochibun.data.prefs.HomeMascotSize
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.J2meGameRepository
@@ -110,7 +112,16 @@ import kotlin.math.roundToInt
 
 // dynamic pastel theme colors provided via LocalLauncherTheme and MochibunThemePalette
 private val FavoriteSquircleShape = RoundedCornerShape(16.dp)
+private val DrawerHandleShape = RoundedCornerShape(16.dp)
 private val FavoritesCardCorner = 22.dp
+private val FavoriteSlotScaleSpec = tween<Float>(120)
+private val FavoriteSlotOuterPaddingModifier = Modifier.padding(horizontal = 2.dp)
+private val FavoriteSlotBoxSizeModifier = Modifier.size(60.dp)
+private val FavoriteSlotInnerPaddingModifier = Modifier.padding(3.dp)
+private val FavoriteSlotIconModifier = Modifier.size(34.dp)
+private val FavoriteSlotFolderFallbackModifier = Modifier.size(32.dp)
+private val FavoriteSlotLabelSpacerModifier = Modifier.height(4.dp)
+private val FavoriteSlotLabelModifier = Modifier.widthIn(max = 80.dp)
 /** Favorite slots shown per page on the Home card (also used by MainLauncher for page jumps). */
 const val FAVORITES_PAGE_SIZE = 3
 
@@ -175,16 +186,16 @@ fun HomeScreen(
     favoriteItems: List<FavoriteSlotItem> = emptyList(),
     modifier: Modifier = Modifier,
     userName: String = "",
-    selectedFavoriteIndex: Int = 0,
+    selectedFavoriteIndexProvider: () -> Int = { 0 },
     folderIconRefreshKey: Int = 0,
-    homeFocusArea: Int = 0, // 0 = favorites, 1 = header banner, 2 = drawer handle, 3 = clock, 4 = mascot
+    homeFocusAreaProvider: () -> Int = { 0 }, // 0 = favorites, 1 = header banner, 2 = drawer handle, 3 = clock, 4 = mascot
     isHomeScreenActive: Boolean = true,
     // Home is on screen, even with the pet pill open over it: keeps the mascot glow / bob and the
     // ticker running. isHomeScreenActive is false while the pill (a modal) has the keys.
     isHomeVisible: Boolean = isHomeScreenActive,
-    isPetPillOpen: Boolean = false,
-    petPillSelection: Int = 0,
-    showPetStats: Boolean = false,
+    isPetPillOpenProvider: () -> Boolean = { false },
+    petPillSelectionProvider: () -> Int = { 0 },
+    showPetStatsProvider: () -> Boolean = { false },
     mascotReaction: MascotReaction = MascotReaction(),
     onMascotClick: () -> Unit = {},
     onPetPillOptionClick: (Int) -> Unit = {},
@@ -209,7 +220,7 @@ fun HomeScreen(
     val homeMascotSize by PreferencesManager.homeMascotSize.collectAsState()
     val petPillBounds = remember { PetPillBounds() }
     val currentOnDismissPetPill = rememberUpdatedState(onDismissPetPill)
-    val isPetPillFocused = isHomeScreenActive && homeFocusArea == 4
+    val onClockClick = remember(context) { { launchClockApp(context) } }
     // One shared 4 Hz Keitai step clock for both Mochibunny and the bottom menu handle.
     val homeKeitaiStep = rememberKeitaiStep(active = isHomeVisible, totalSteps = MascotAtlasMath.TICK_WRAP)
     if (!isTickerEnabled) {
@@ -221,8 +232,8 @@ fun HomeScreen(
             .fillMaxSize()
             .onGloballyPositioned { petPillBounds.root = it }
             .dismissPetPillOnOutsideTap(
-                enabled = isPetPillOpen,
-                consumeOutsideTap = isPetPillFocused,
+                enabledProvider = isPetPillOpenProvider,
+                consumeOutsideTapProvider = { isHomeScreenActive && homeFocusAreaProvider() == 4 },
                 bounds = petPillBounds,
                 onDismissState = currentOnDismissPetPill
             )
@@ -239,9 +250,10 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             // 1. Top "Welcome Home" Banner with customizable user name
-            WelcomeHomeBanner(
+            HomeBannerSlot(
                 userName = userName,
-                isFocused = isHomeScreenActive && homeFocusArea == 1,
+                isHomeScreenActive = isHomeScreenActive,
+                homeFocusAreaProvider = homeFocusAreaProvider,
                 isTickerEnabled = isTickerEnabled,
                 isTickerDark = isTickerDark,
                 unreadCount = unreadNotifCount,
@@ -253,9 +265,10 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             // 2. Digital Clock & Date Section
-            ClockWidget(
-                isFocused = isHomeScreenActive && homeFocusArea == 3,
-                onClick = { launchClockApp(context) }
+            HomeClockSlot(
+                isHomeScreenActive = isHomeScreenActive,
+                homeFocusAreaProvider = homeFocusAreaProvider,
+                onClick = onClockClick
             )
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -264,13 +277,13 @@ fun HomeScreen(
             FavoritesCard(
                 context = context,
                 favoriteItems = favoriteItems,
-                selectedIndex = selectedFavoriteIndex,
-                isCardFocused = isHomeScreenActive && homeFocusArea == 0,
-                isHomeScreenActive = isHomeVisible,
-                isMascotFocused = isHomeVisible && homeFocusArea == 4,
-                isPetPillOpen = isPetPillOpen,
-                petPillSelection = petPillSelection,
-                showPetStats = showPetStats,
+                selectedFavoriteIndexProvider = selectedFavoriteIndexProvider,
+                homeFocusAreaProvider = homeFocusAreaProvider,
+                isHomeScreenActive = isHomeScreenActive,
+                isHomeVisible = isHomeVisible,
+                isPetPillOpenProvider = isPetPillOpenProvider,
+                petPillSelectionProvider = petPillSelectionProvider,
+                showPetStatsProvider = showPetStatsProvider,
                 petPillBounds = petPillBounds,
                 mascotSize = homeMascotSize,
                 mascotReaction = mascotReaction,
@@ -306,9 +319,9 @@ fun HomeScreen(
                 onClick = onNavigateToStats
             )
 
-            BottomDrawerHandle(
-                isFocused = isHomeScreenActive && homeFocusArea == 2,
-                isAnimating = isHomeScreenActive,
+            HomeDrawerHandleSlot(
+                isHomeScreenActive = isHomeScreenActive,
+                homeFocusAreaProvider = homeFocusAreaProvider,
                 sharedStep = homeKeitaiStep,
                 onClick = onOpenDrawer
             )
@@ -321,6 +334,66 @@ fun HomeScreen(
             )
         }
     }
+}
+
+@Composable
+private fun HomeBannerSlot(
+    userName: String,
+    isHomeScreenActive: Boolean,
+    homeFocusAreaProvider: () -> Int,
+    isTickerEnabled: Boolean,
+    isTickerDark: Boolean,
+    unreadCount: Int,
+    isTickerRunning: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val isFocused by remember(isHomeScreenActive, homeFocusAreaProvider) {
+        derivedStateOf { isHomeScreenActive && homeFocusAreaProvider() == 1 }
+    }
+    WelcomeHomeBanner(
+        userName = userName,
+        isFocused = isFocused,
+        isTickerEnabled = isTickerEnabled,
+        isTickerDark = isTickerDark,
+        unreadCount = unreadCount,
+        isTickerRunning = isTickerRunning,
+        onClick = onClick,
+        onLongClick = onLongClick
+    )
+}
+
+@Composable
+private fun HomeClockSlot(
+    isHomeScreenActive: Boolean,
+    homeFocusAreaProvider: () -> Int,
+    onClick: () -> Unit
+) {
+    val isFocused by remember(isHomeScreenActive, homeFocusAreaProvider) {
+        derivedStateOf { isHomeScreenActive && homeFocusAreaProvider() == 3 }
+    }
+    ClockWidget(
+        isFocused = isFocused,
+        onClick = onClick
+    )
+}
+
+@Composable
+private fun HomeDrawerHandleSlot(
+    isHomeScreenActive: Boolean,
+    homeFocusAreaProvider: () -> Int,
+    sharedStep: IntState,
+    onClick: () -> Unit
+) {
+    val isFocused by remember(isHomeScreenActive, homeFocusAreaProvider) {
+        derivedStateOf { isHomeScreenActive && homeFocusAreaProvider() == 2 }
+    }
+    BottomDrawerHandle(
+        isFocused = isFocused,
+        isAnimating = isHomeScreenActive,
+        sharedStep = sharedStep,
+        onClick = onClick
+    )
 }
 
 /**
@@ -473,6 +546,7 @@ fun WelcomeHomeBanner(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { clip = false }
             .padding(top = 18.dp)
     ) {
         // Flanking sparkle accents on the far left and right
@@ -520,7 +594,8 @@ fun WelcomeHomeBanner(
             containerColor = if (isTickerEnabled && isTickerDark) SubOledBackdrop else theme.greetingBgColor,
             borderColor = theme.greetingOutlineColor,
             beadBorderColor = ActiveTheme.accentDeep.copy(alpha = 0.45f),
-            showCornerBows = false // the top-centre bow badge is drawn below
+            showCornerBows = false, // the top-centre bow badge is drawn below
+            showCornerDecoStamp = false
         ) {
             // Inner pill: same shape as the lace card, so tap ripples stay rounded.
             Box(
@@ -611,6 +686,15 @@ fun WelcomeHomeBanner(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(y = (-22).dp)
+        )
+
+        val cornerStamp = rememberCornerDecoStamp()
+        CornerDecoStampBadge(
+            stamp = cornerStamp,
+            size = 18.dp,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = if (isTickerEnabled) (-4).dp else (-10).dp, y = (-5).dp)
         )
     }
 }
@@ -865,13 +949,13 @@ fun FavoritesCard(
     context: Context,
     favoriteItems: List<FavoriteSlotItem>,
     modifier: Modifier = Modifier,
-    selectedIndex: Int = 0,
-    isCardFocused: Boolean = true,
+    selectedFavoriteIndexProvider: () -> Int = { 0 },
+    homeFocusAreaProvider: () -> Int = { 0 },
     isHomeScreenActive: Boolean = true,
-    isMascotFocused: Boolean = false,
-    isPetPillOpen: Boolean = false,
-    petPillSelection: Int = 0,
-    showPetStats: Boolean = false,
+    isHomeVisible: Boolean = isHomeScreenActive,
+    isPetPillOpenProvider: () -> Boolean = { false },
+    petPillSelectionProvider: () -> Int = { 0 },
+    showPetStatsProvider: () -> Boolean = { false },
     petPillBounds: PetPillBounds? = null,
     mascotSize: HomeMascotSize = HomeMascotSize.SMALL,
     mascotReaction: MascotReaction = MascotReaction(),
@@ -889,15 +973,59 @@ fun FavoritesCard(
     val itemCount = favoriteItems.size
     // Paginated 3-slot carousel: the visible page always follows the D-pad selection, so
     // Left/Right across a page boundary (and reorders across one) flip the card automatically.
+    // Reading selectedFavoriteIndexProvider via derivedStateOf keeps same-page D-pad ticks
+    // from recomposing FavoritesCard or its sibling slots.
     val totalPages = favoritePageCount(itemCount)
-    val currentPage = favoritePageForIndex(selectedIndex, itemCount)
+    val currentPage by remember(itemCount, selectedFavoriteIndexProvider) {
+        derivedStateOf { favoritePageForIndex(selectedFavoriteIndexProvider(), itemCount) }
+    }
     val pageStart = currentPage * FAVORITES_PAGE_SIZE
-    val pageItems = favoriteItems.subList(pageStart, minOf(pageStart + FAVORITES_PAGE_SIZE, itemCount))
+    val pageItems = remember(favoriteItems, pageStart, itemCount) {
+        favoriteItems.subList(pageStart, minOf(pageStart + FAVORITES_PAGE_SIZE, itemCount))
+    }
+
+    // Batch-load custom folder icons once at card level (seeded synchronously from LRU memory
+    // cache so already-decoded icons render on frame 0 without per-slot produceState work).
+    val folderIds = remember(favoriteItems) {
+        favoriteItems.mapNotNull { (it as? FavoriteSlotItem.Folder)?.folder?.id }
+    }
+    val folderIcons by produceState<Map<String, ImageBitmap?>>(
+        initialValue = remember(context, folderIds, folderIconRefreshKey) {
+            if (folderIds.isEmpty()) {
+                emptyMap()
+            } else {
+                val prefs = PreferencesManager.getPrefs(context)
+                buildMap(folderIds.size) {
+                    for (id in folderIds) {
+                        val iconName = prefs.getString("custom_folder_icon_$id", null)
+                        val cached = IconPackManager.peekCachedImageBitmap(context, iconName, 96)
+                        if (cached != null) put(id, cached)
+                    }
+                }
+            }
+        },
+        folderIds,
+        folderIconRefreshKey
+    ) {
+        if (folderIds.isEmpty()) {
+            value = emptyMap()
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            val prefs = PreferencesManager.getPrefs(context)
+            buildMap(folderIds.size) {
+                for (id in folderIds) {
+                    val iconName = prefs.getString("custom_folder_icon_$id", null)
+                    put(id, IconPackManager.getCachedImageBitmap(context, iconName, 96))
+                }
+            }
+        }
+    }
 
     // Horizontal swipe flips favorite pages. Only installed when there is more than one page, and
     // it consumes the drag so the Home pager doesn't also slide to Widgets/Notifications.
     val swipeModifier = if (totalPages > 1) {
-        Modifier.pointerInput(totalPages, currentPage) {
+        Modifier.pointerInput(totalPages, currentPage, onPageChange) {
             var dragTotal = 0f
             val threshold = 32.dp.toPx()
             detectHorizontalDragGestures(
@@ -944,159 +1072,315 @@ fun FavoritesCard(
             .graphicsLayer { clip = false }
             .padding(top = mascotTopPadding)
     ) {
-        // Dainty keitai lace + pearl rim. Fill/rim use the LauncherTheme card colors (identical
-        // to ActiveTheme.surface / cardBorder on built-in palettes, but also honoring custom presets).
-        KeitaiLaceContainer(
-            modifier = Modifier
-                .fillMaxWidth()
-                .kawaiiCardMotifs(
-                    isFocused = isCardFocused,
-                    cornerRadius = FavoritesCardCorner,
-                    motifs = FavoritesCardMotifs
-                )
-                .then(swipeModifier),
-            cardCornerRadius = FavoritesCardCorner,
-            scallopDepth = 3.dp,
-            beadDiameter = 4.dp,
-            contentPadding = 11.dp,
+        FavoritesLaceWrapper(
+            isHomeScreenActive = isHomeScreenActive,
+            homeFocusAreaProvider = homeFocusAreaProvider,
+            swipeModifier = swipeModifier,
             containerColor = theme.cardBgColor,
-            borderColor = theme.greetingOutlineColor,
-            beadBorderColor = ActiveTheme.accentDeep.copy(alpha = 0.45f),
-            // Corner bows off: the top-right corner belongs to Mochibunny.
-            showCornerBows = false
+            borderColor = theme.greetingOutlineColor
         ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { clip = false },
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Header with decorative side divider lines: — ♡ Favorites ♡ —
-            MochibunSectionHeader(
-                title = "Favorites",
-                color = ActiveTheme.accentDeep,
-                modifier = Modifier.padding(horizontal = 12.dp)
+            FavoritesSlotRow(
+                context = context,
+                pageItems = pageItems,
+                pageStart = pageStart,
+                totalPages = totalPages,
+                currentPage = currentPage,
+                folderIcons = folderIcons,
+                isHomeScreenActive = isHomeScreenActive,
+                homeFocusAreaProvider = homeFocusAreaProvider,
+                selectedFavoriteIndexProvider = selectedFavoriteIndexProvider,
+                onAppClick = onAppClick,
+                onAppLongClick = onAppLongClick,
+                onFolderClick = onFolderClick,
+                onFolderLongClick = onFolderLongClick,
+                onPageChange = onPageChange
             )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            // Always 3 equal-weight columns so icons keep the same width on every page; a short
-            // page splits its unused columns into spacers on both sides to stay centered.
-            val sideGap = (FAVORITES_PAGE_SIZE - pageItems.size) / 2f
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { clip = false }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                if (sideGap > 0f) Spacer(modifier = Modifier.weight(sideGap))
-                pageItems.forEachIndexed { localIndex, item ->
-                    val index = pageStart + localIndex // global index keeps each item's pastel tint
-                    when (item) {
-                        is FavoriteSlotItem.App -> {
-                            FavoriteAppSlot(
-                                app = item.app,
-                                index = index,
-                                isSelected = isCardFocused && index == selectedIndex,
-                                onClick = {
-                                    onAppClick(item.app)
-                                    J2meGameRepository.launchLauncherApp(context, item.app)
-                                },
-                                onLongClick = {
-                                    onAppClick(item.app)
-                                    onAppLongClick(item.app)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        is FavoriteSlotItem.Folder -> {
-                            FavoriteFolderSlot(
-                                context = context,
-                                folder = item.folder,
-                                index = index,
-                                isSelected = isCardFocused && index == selectedIndex,
-                                folderIconRefreshKey = folderIconRefreshKey,
-                                onClick = { onFolderClick(item.folder) },
-                                onLongClick = { onFolderLongClick(item.folder) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-                if (sideGap > 0f) Spacer(modifier = Modifier.weight(sideGap))
-            }
-
-            if (totalPages > 1) {
-                FavoritesPageDots(
-                    totalPages = totalPages,
-                    currentPage = currentPage,
-                    onPageClick = onPageChange,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
         }
-    }
 
-    // Mini pixel bow pinned on the top-left corner, balancing Mochibunny on the top-right.
-    // Suppressed when a custom 9-slice card_border.png is active so it doesn't collide with custom corner ornaments.
-    val hasCustomBorder = currentCardBorderState().hasCustomBorder
-    if (!hasCustomBorder) {
-        PixelRibbonBow(
+        // Mini pixel bow or purikura corner deco stamp pinned on the top-left corner, balancing Mochibunny on the top-right.
+        // Bow is suppressed when a custom 9-slice card_border.png is active so it doesn't collide with custom corner ornaments.
+        val hasCustomBorder = currentCardBorderState().hasCustomBorder
+        val cornerStamp = rememberCornerDecoStamp()
+        if (cornerStamp != CornerDecoStamp.NONE) {
+            CornerDecoStampBadge(
+                stamp = cornerStamp,
+                size = 18.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-2).dp, y = (-4).dp)
+            )
+        } else if (!hasCustomBorder) {
+            PixelRibbonBow(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = (-3).dp, y = (-7).dp)
+                    .graphicsLayer { rotationZ = -30f },
+                width = 24.dp,
+                height = 20.dp
+            )
+        }
+
+        // Companion mascot loaf sitting on the top-right corner of the favorites card with dynamic speech bubble.
+        // Declared last in this Box so she always draws above the lace rim and the bow.
+        val mascotStep = sharedStep ?: rememberKeitaiStep(active = isHomeVisible, totalSteps = MascotAtlasMath.TICK_WRAP)
+        val mascotTick = remember(mascotStep) { { mascotStep.intValue } }
+
+        HomeMascotCorner(
+            mascotStep = mascotStep,
+            mascotTick = mascotTick,
+            mascotSizeDp = mascotSizeDp,
+            themeTintColor = theme.mascotTintColor,
+            isHomeVisible = isHomeVisible,
+            homeFocusAreaProvider = homeFocusAreaProvider,
+            mascotReaction = mascotReaction,
+            onTap = onMascotClick,
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = (-3).dp, y = (-7).dp)
-                .graphicsLayer { rotationZ = -30f },
-            width = 24.dp,
-            height = 20.dp
+                .align(Alignment.TopEnd)
+                .offset(x = mascotOffsetX, y = mascotOffsetY)
+                .keitaiMascotBob(mascotTick)
         )
-    }
 
-    // Companion mascot loaf sitting on the top-right corner of the favorites card with dynamic speech bubble.
-    // Declared last in this Box so she always draws above the lace rim and the bow.
-    // One shared 4 Hz stepped clock for her bob and sprite frames. It runs only while Home is
-    // visible and the activity is RESUMED (rememberKeitaiStep), and is read only in layout/draw.
-    val mascotStep = sharedStep ?: rememberKeitaiStep(active = isHomeScreenActive, totalSteps = MascotAtlasMath.TICK_WRAP)
-    val mascotTick = remember(mascotStep) { { mascotStep.intValue } }
-    // Her resting row follows her pet mood: re-checked when her state changes and about once a
-    // minute (the clock's minute changes), so hunger and bedtime show up without extra timers.
-    val petState by PetManager.state.collectAsState()
-    val mascotMinute by remember(mascotStep) { derivedStateOf { mascotStep.intValue / MASCOT_TICKS_PER_MINUTE } }
-    val moodSlot = remember(petState, mascotMinute) { currentMoodSlot() }
-
-    MochibunnyWithSpeechBubble(
-        baseSlot = moodSlot,
-        frameTick = mascotTick,
-        size = mascotSizeDp,
-        themeTintColor = theme.mascotTintColor,
-        isFocused = isMascotFocused,
-        reaction = mascotReaction,
-        onTap = onMascotClick,
-        modifier = Modifier
-            .align(Alignment.TopEnd)
-            .offset(x = mascotOffsetX, y = mascotOffsetY)
-            .keitaiMascotBob(mascotTick)
-    )
-
-    // Feed / Pet / Chat pill floating on her left (the side with room: she sits at the right
-    // edge), vertically centred on her. Offsets don't take part in layout, so opening it never
-    // moves the card or the clock.
-    if (isPetPillOpen) {
-        PetActionPill(
-            selectedIndex = petPillSelection,
+        HomePetPillSlot(
+            isPetPillOpenProvider = isPetPillOpenProvider,
+            isHomeVisible = isHomeVisible,
+            homeFocusAreaProvider = homeFocusAreaProvider,
+            petPillSelectionProvider = petPillSelectionProvider,
+            showPetStatsProvider = showPetStatsProvider,
             onOptionClick = onPetPillOptionClick,
-            showStats = showPetStats,
-            isPillFocused = isMascotFocused,
+            petPillBounds = petPillBounds,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset(
                     x = mascotOffsetX - mascotSizeDp - pillGap,
                     y = mascotOffsetY + (mascotSizeDp / 2) - 17.dp
                 )
-                .onGloballyPositioned { petPillBounds?.pill = it }
         )
     }
 }
+
+@Composable
+private fun FavoritesLaceWrapper(
+    isHomeScreenActive: Boolean,
+    homeFocusAreaProvider: () -> Int,
+    swipeModifier: Modifier,
+    containerColor: Color,
+    borderColor: Color,
+    content: @Composable () -> Unit
+) {
+    val isCardFocused by remember(isHomeScreenActive, homeFocusAreaProvider) {
+        derivedStateOf { isHomeScreenActive && homeFocusAreaProvider() == 0 }
+    }
+    // Dainty keitai lace + pearl rim. Fill/rim use the LauncherTheme card colors (identical
+    // to ActiveTheme.surface / cardBorder on built-in palettes, but also honoring custom presets).
+    KeitaiLaceContainer(
+        modifier = Modifier
+            .fillMaxWidth()
+            .kawaiiCardMotifs(
+                isFocused = isCardFocused,
+                cornerRadius = FavoritesCardCorner,
+                motifs = FavoritesCardMotifs
+            )
+            .then(swipeModifier),
+        cardCornerRadius = FavoritesCardCorner,
+        scallopDepth = 3.dp,
+        beadDiameter = 4.dp,
+        contentPadding = 11.dp,
+        containerColor = containerColor,
+        borderColor = borderColor,
+        beadBorderColor = ActiveTheme.accentDeep.copy(alpha = 0.45f),
+        // Corner bows off: the top-right corner belongs to Mochibunny.
+        showCornerBows = false,
+        showCornerDecoStamp = false
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun FavoritesSlotRow(
+    context: Context,
+    pageItems: List<FavoriteSlotItem>,
+    pageStart: Int,
+    totalPages: Int,
+    currentPage: Int,
+    folderIcons: Map<String, ImageBitmap?>,
+    isHomeScreenActive: Boolean,
+    homeFocusAreaProvider: () -> Int,
+    selectedFavoriteIndexProvider: () -> Int,
+    onAppClick: (LauncherApp) -> Unit,
+    onAppLongClick: (LauncherApp) -> Unit,
+    onFolderClick: (FavoriteFolder) -> Unit,
+    onFolderLongClick: (FavoriteFolder) -> Unit,
+    onPageChange: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { clip = false },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Header with decorative side divider lines: — ♡ Favorites ♡ —
+        MochibunSectionHeader(
+            title = "Favorites",
+            color = ActiveTheme.accentDeep,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        // Always 3 equal-weight columns so icons keep the same width on every page; a short
+        // page splits its unused columns into spacers on both sides to stay centered.
+        val sideGap = (FAVORITES_PAGE_SIZE - pageItems.size) / 2f
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { clip = false }
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            if (sideGap > 0f) Spacer(modifier = Modifier.weight(sideGap))
+            pageItems.forEachIndexed { localIndex, item ->
+                val index = pageStart + localIndex // global index keeps each item's pastel tint
+                val isSelectedProvider = remember(
+                    index,
+                    isHomeScreenActive,
+                    homeFocusAreaProvider,
+                    selectedFavoriteIndexProvider
+                ) {
+                    {
+                        isHomeScreenActive &&
+                            homeFocusAreaProvider() == 0 &&
+                            selectedFavoriteIndexProvider() == index
+                    }
+                }
+                key(item.key) {
+                    when (item) {
+                        is FavoriteSlotItem.App -> {
+                            val slotClick = remember<() -> Unit>(context, onAppClick, item.app) {
+                                {
+                                    onAppClick(item.app)
+                                    J2meGameRepository.launchLauncherApp(context, item.app)
+                                }
+                            }
+                            val slotLongClick = remember(onAppClick, onAppLongClick, item.app) {
+                                {
+                                    onAppClick(item.app)
+                                    onAppLongClick(item.app)
+                                }
+                            }
+                            FavoriteAppSlot(
+                                app = item.app,
+                                index = index,
+                                isSelectedProvider = isSelectedProvider,
+                                onClick = slotClick,
+                                onLongClick = slotLongClick,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        is FavoriteSlotItem.Folder -> {
+                            val slotClick = remember(onFolderClick, item.folder) {
+                                { onFolderClick(item.folder) }
+                            }
+                            val slotLongClick = remember(onFolderLongClick, item.folder) {
+                                { onFolderLongClick(item.folder) }
+                            }
+                            FavoriteFolderSlot(
+                                folder = item.folder,
+                                index = index,
+                                isSelectedProvider = isSelectedProvider,
+                                folderIconBitmap = folderIcons[item.folder.id],
+                                onClick = slotClick,
+                                onLongClick = slotLongClick,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+            if (sideGap > 0f) Spacer(modifier = Modifier.weight(sideGap))
+        }
+
+        if (totalPages > 1) {
+            FavoritesPageDots(
+                totalPages = totalPages,
+                currentPage = currentPage,
+                onPageClick = onPageChange,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeMascotCorner(
+    mascotStep: IntState,
+    mascotTick: () -> Int,
+    mascotSizeDp: Dp,
+    themeTintColor: Color?,
+    isHomeVisible: Boolean,
+    homeFocusAreaProvider: () -> Int,
+    mascotReaction: MascotReaction,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // Her resting row follows her pet mood: re-checked when her state changes and about once a
+    // minute (the clock's minute changes), so hunger and bedtime show up without extra timers.
+    val petState by PetManager.state.collectAsState()
+    val mascotMinute by remember(mascotStep) {
+        derivedStateOf { mascotStep.intValue / MASCOT_TICKS_PER_MINUTE }
+    }
+    val moodSlot = remember(petState, mascotMinute) { currentMoodSlot() }
+    val isMascotFocused by remember(isHomeVisible, homeFocusAreaProvider) {
+        derivedStateOf { isHomeVisible && homeFocusAreaProvider() == 4 }
+    }
+
+    MochibunnyWithSpeechBubble(
+        baseSlot = moodSlot,
+        frameTick = mascotTick,
+        size = mascotSizeDp,
+        themeTintColor = themeTintColor,
+        isFocused = isMascotFocused,
+        reaction = mascotReaction,
+        onTap = onTap,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun HomePetPillSlot(
+    isPetPillOpenProvider: () -> Boolean,
+    isHomeVisible: Boolean,
+    homeFocusAreaProvider: () -> Int,
+    petPillSelectionProvider: () -> Int,
+    showPetStatsProvider: () -> Boolean,
+    onOptionClick: (Int) -> Unit,
+    petPillBounds: PetPillBounds?,
+    modifier: Modifier = Modifier
+) {
+    val isPetPillOpen by remember(isPetPillOpenProvider) {
+        derivedStateOf { isPetPillOpenProvider() }
+    }
+    if (!isPetPillOpen) return
+
+    val isPillFocused by remember(isHomeVisible, homeFocusAreaProvider) {
+        derivedStateOf { isHomeVisible && homeFocusAreaProvider() == 4 }
+    }
+    val petPillSelection by remember(petPillSelectionProvider) {
+        derivedStateOf { petPillSelectionProvider() }
+    }
+    val showPetStats by remember(showPetStatsProvider) {
+        derivedStateOf { showPetStatsProvider() }
+    }
+    // Feed / Pet / Chat pill floating on her left (the side with room: she sits at the right
+    // edge), vertically centred on her. Offsets don't take part in layout, so opening it never
+    // moves the card or the clock.
+    PetActionPill(
+        selectedIndex = petPillSelection,
+        onOptionClick = onOptionClick,
+        showStats = showPetStats,
+        isPillFocused = isPillFocused,
+        modifier = modifier.onGloballyPositioned { petPillBounds?.pill = it }
+    )
 }
 
 /**
@@ -1137,16 +1421,19 @@ private fun FavoritesPageDots(
 private fun FavoriteAppSlot(
     app: LauncherApp,
     index: Int,
-    isSelected: Boolean,
+    isSelectedProvider: () -> Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalLauncherTheme.current
+    val isSelected by remember(isSelectedProvider) {
+        derivedStateOf { isSelectedProvider() }
+    }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isSelected) 1.08f else 1f,
-        animationSpec = tween(120),
+        animationSpec = FavoriteSlotScaleSpec,
         label = "favAppScale"
     )
 
@@ -1155,16 +1442,16 @@ private fun FavoriteAppSlot(
     Column(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
                 clip = false
             }
-            .padding(horizontal = 2.dp),
+            .then(FavoriteSlotOuterPaddingModifier),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier
-                .size(60.dp)
+            modifier = FavoriteSlotBoxSizeModifier
                 .then(
                     if (isSelected) {
                         Modifier.softGlowFocus(isSelected = true, cornerRadius = 20.dp)
@@ -1172,7 +1459,7 @@ private fun FavoriteAppSlot(
                         Modifier
                     }
                 )
-                .padding(3.dp)
+                .then(FavoriteSlotInnerPaddingModifier)
                 .background(squircleBg, FavoriteSquircleShape)
                 // Crisp 1dp inner highlight (border draws inside the bounds)
                 .border(1.dp, FavoriteSlotHighlight, FavoriteSquircleShape)
@@ -1188,11 +1475,11 @@ private fun FavoriteAppSlot(
                 bitmap = app.imageBitmap,
                 contentDescription = app.name,
                 filterQuality = FilterQuality.None,
-                modifier = Modifier.size(34.dp)
+                modifier = FavoriteSlotIconModifier
             )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = FavoriteSlotLabelSpacerModifier)
 
         Text(
             text = app.name,
@@ -1202,7 +1489,7 @@ private fun FavoriteAppSlot(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 80.dp)
+            modifier = FavoriteSlotLabelModifier
         )
     }
 }
@@ -1212,50 +1499,40 @@ private fun FavoriteAppSlot(
  */
 @Composable
 private fun FavoriteFolderSlot(
-    context: Context,
     folder: FavoriteFolder,
     index: Int,
-    isSelected: Boolean,
-    folderIconRefreshKey: Int,
+    isSelectedProvider: () -> Boolean,
+    folderIconBitmap: ImageBitmap?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val theme = LocalLauncherTheme.current
+    val isSelected by remember(isSelectedProvider) {
+        derivedStateOf { isSelectedProvider() }
+    }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isSelected) 1.08f else 1f,
-        animationSpec = tween(120),
+        animationSpec = FavoriteSlotScaleSpec,
         label = "favFolderScale"
     )
-
-    val folderIconBitmap by produceState<ImageBitmap?>(
-        initialValue = null,
-        folder.id,
-        folderIconRefreshKey
-    ) {
-        withContext(Dispatchers.IO) {
-            val preferences = PreferencesManager.getPrefs(context)
-            val folderIconName = preferences.getString("custom_folder_icon_${folder.id}", null)
-            value = IconPackManager.getCachedImageBitmap(context, folderIconName, 96)
-        }
-    }
 
     val squircleBg = favoriteSlotTint(index)
 
     Column(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
                 clip = false
             }
-            .padding(horizontal = 2.dp),
+            .then(FavoriteSlotOuterPaddingModifier),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier
-                .size(60.dp)
+            modifier = FavoriteSlotBoxSizeModifier
                 .then(
                     if (isSelected) {
                         Modifier.softGlowFocus(isSelected = true, cornerRadius = 20.dp)
@@ -1263,7 +1540,7 @@ private fun FavoriteFolderSlot(
                         Modifier
                     }
                 )
-                .padding(3.dp)
+                .then(FavoriteSlotInnerPaddingModifier)
                 .background(squircleBg, FavoriteSquircleShape)
                 // Crisp 1dp inner highlight (border draws inside the bounds)
                 .border(1.dp, FavoriteSlotHighlight, FavoriteSquircleShape)
@@ -1274,24 +1551,23 @@ private fun FavoriteFolderSlot(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            val currentIcon = folderIconBitmap
-            if (currentIcon != null) {
+            if (folderIconBitmap != null) {
                 // FilterQuality.None preserves crisp 1:1 pixel rendering on 480x800
                 Image(
-                    bitmap = currentIcon,
+                    bitmap = folderIconBitmap,
                     contentDescription = folder.name,
                     filterQuality = FilterQuality.None,
-                    modifier = Modifier.size(34.dp)
+                    modifier = FavoriteSlotIconModifier
                 )
             } else {
                 FolderWithHeartIcon(
-                    modifier = Modifier.size(32.dp),
+                    modifier = FavoriteSlotFolderFallbackModifier,
                     tint = Color.White
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = FavoriteSlotLabelSpacerModifier)
 
         Text(
             text = folder.name,
@@ -1301,7 +1577,7 @@ private fun FavoriteFolderSlot(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 80.dp)
+            modifier = FavoriteSlotLabelModifier
         )
     }
 }
@@ -1320,7 +1596,6 @@ fun BottomDrawerHandle(
     onClick: () -> Unit = {}
 ) {
     val theme = LocalLauncherTheme.current
-    val handleShape = RoundedCornerShape(16.dp)
 
     Row(
         modifier = modifier
@@ -1329,7 +1604,7 @@ fun BottomDrawerHandle(
                 if (isFocused) {
                     Modifier
                         .softGlowFocus(isSelected = true, cornerRadius = 16.dp)
-                        .background(theme.focusedContainerColor, handleShape)
+                        .background(theme.focusedContainerColor, DrawerHandleShape)
                         .padding(horizontal = 14.dp, vertical = 4.dp)
                 } else {
                     Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -1473,17 +1748,18 @@ private const val MASCOT_TICKS_PER_MINUTE = 240
  * launch the favorite / widget underneath; if focus already moved off her, the tap passes through.
  */
 private fun Modifier.dismissPetPillOnOutsideTap(
-    enabled: Boolean,
-    consumeOutsideTap: Boolean,
+    enabledProvider: () -> Boolean,
+    consumeOutsideTapProvider: () -> Boolean,
     bounds: PetPillBounds,
     onDismissState: State<() -> Unit>
-): Modifier = if (!enabled) this else pointerInput(bounds, consumeOutsideTap, onDismissState) {
+): Modifier = pointerInput(bounds, enabledProvider, consumeOutsideTapProvider, onDismissState) {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (!enabledProvider()) continue
             val down = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() } ?: continue
             if (!bounds.contains(down.position)) {
-                if (consumeOutsideTap) {
+                if (consumeOutsideTapProvider()) {
                     event.changes.forEach { it.consume() }
                 }
                 onDismissState.value()

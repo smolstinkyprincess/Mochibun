@@ -1,11 +1,14 @@
 package one.crinklecod.mochibun.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -13,6 +16,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -21,14 +26,23 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import one.crinklecod.mochibun.core.widget.DecoStyle
 import one.crinklecod.mochibun.core.widget.StickerKind
+import one.crinklecod.mochibun.data.repository.CustomSticker
+import one.crinklecod.mochibun.data.repository.CustomStickerRepository
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 
@@ -199,6 +213,47 @@ fun ScrapbookSticker(kind: StickerKind, modifier: Modifier = Modifier) {
             tint = lerp(ActiveTheme.primary, ActiveTheme.accentDeep, 0.55f),
             rimColor = ActiveTheme.accentDeep.copy(alpha = 0.22f),
             modifier = modifier
+        )
+    }
+}
+
+/**
+ * Renders a user-imported [CustomSticker] with its pre-baked puffy white die-cut border and
+ * subtle multi-layer offset drop shadow (zero blur), scaled with [FilterQuality.None] inside
+ * an unclipped [graphicsLayer] so edges stay razor sharp and never clip.
+ */
+@Composable
+fun CustomDieCutSticker(
+    sticker: CustomSticker,
+    modifier: Modifier = Modifier
+) {
+    val appContext = LocalContext.current.applicationContext
+    val dieCutBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        sticker.id,
+        sticker.importedAtMs
+    ) {
+        value = withContext(Dispatchers.IO) {
+            CustomStickerRepository.loadDieCutBitmap(appContext, sticker)
+        }
+    }
+
+    Canvas(modifier = modifier.graphicsLayer { clip = false }) {
+        val img = dieCutBitmap ?: return@Canvas
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
+        val rawScale = min(size.width / img.width.toFloat(), size.height / img.height.toFloat())
+        val scale = if (rawScale >= 2f) floor(rawScale) else rawScale
+        val dstW = (img.width * scale).roundToInt().coerceAtLeast(1)
+        val dstH = (img.height * scale).roundToInt().coerceAtLeast(1)
+        val dstX = ((size.width - dstW) / 2f).roundToInt()
+        val dstY = ((size.height - dstH) / 2f).roundToInt()
+        drawImage(
+            image = img,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(img.width, img.height),
+            dstOffset = IntOffset(dstX, dstY),
+            dstSize = IntSize(dstW, dstH),
+            filterQuality = FilterQuality.None
         )
     }
 }

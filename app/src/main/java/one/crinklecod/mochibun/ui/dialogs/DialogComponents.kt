@@ -40,12 +40,16 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import one.crinklecod.mochibun.R
+import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
+import one.crinklecod.mochibun.ui.components.CornerDecoStampBadge
 import one.crinklecod.mochibun.ui.components.DocomoPictogram
 import one.crinklecod.mochibun.ui.components.JumpNumberBadge
 import one.crinklecod.mochibun.ui.components.KawaiiClosePill
 import one.crinklecod.mochibun.ui.components.KeitaiLaceContainer
+import one.crinklecod.mochibun.ui.components.clearCornerDecoStampCache
 import one.crinklecod.mochibun.ui.components.clearDocomoAtlasCache
 import one.crinklecod.mochibun.ui.components.mochibunCardBorder
+import one.crinklecod.mochibun.ui.components.rememberCornerDecoStamp
 import one.crinklecod.mochibun.ui.components.softGlowFocus
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.ui.theme.ColorContrast
@@ -116,9 +120,11 @@ fun KawaiiDialogSurface(
     borderColor: Color = ActiveTheme.cardBorder,
     borderWidth: Dp = 2.dp,
     contentPadding: Dp = 16.dp,
+    showCornerDecoStamp: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
+    val cornerStamp = if (showCornerDecoStamp) rememberCornerDecoStamp() else CornerDecoStamp.NONE
     Box(
         modifier = modifier
             .graphicsLayer { clip = false }
@@ -128,9 +134,23 @@ fun KawaiiDialogSurface(
                 borderColor = borderColor,
                 borderWidth = borderWidth
             )
-            .padding(contentPadding),
-        content = content
-    )
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer { clip = false }
+                .padding(contentPadding),
+            content = content
+        )
+        if (cornerStamp != CornerDecoStamp.NONE) {
+            CornerDecoStampBadge(
+                stamp = cornerStamp,
+                size = 18.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 4.dp, y = (-6).dp)
+            )
+        }
+    }
 }
 
 /**
@@ -416,10 +436,11 @@ fun rememberBowBitmap(): ImageBitmap {
     }
 }
 
-/** Drops cached dialog icon and bow bitmaps on critical memory trim; re-decodes on demand. */
+/** Drops cached dialog icon, corner stamp, and bow bitmaps on critical memory trim; re-decodes on demand. */
 fun clearDialogBitmapCaches() {
     cachedBowBitmap = null
     clearDocomoAtlasCache()
+    clearCornerDecoStampCache()
 }
 
 @Composable

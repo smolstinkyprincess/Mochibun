@@ -23,6 +23,7 @@ import one.crinklecod.mochibun.data.prefs.CursorPreferences
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.CustomCardBorderManager
 import one.crinklecod.mochibun.data.repository.CustomMascotManager
+import one.crinklecod.mochibun.data.repository.CustomStickerRepository
 import one.crinklecod.mochibun.data.repository.ExternalThemeManager
 import one.crinklecod.mochibun.data.repository.HardwareRemapManager
 import one.crinklecod.mochibun.data.repository.IconPackManager
@@ -90,6 +91,7 @@ class MochibunApp : Application(), ImageLoaderFactory {
         appScope.launch {
             CustomMascotManager.restore(this@MochibunApp)
             CustomCardBorderManager.restore(this@MochibunApp)
+            CustomStickerRepository.init(this@MochibunApp)
             MediaVolumeLockSync.init(this@MochibunApp)
             PreferencesManager.syncSoftKeyNavToGlobal(this@MochibunApp)
             CursorPreferences.syncToggleKeyToGlobal(this@MochibunApp)
@@ -109,6 +111,7 @@ class MochibunApp : Application(), ImageLoaderFactory {
         if (tier >= MemoryTrimTier.RELEASE_DRAWER) {
             J2meGameRepository.clearCache()
             MascotSpriteStore.clearCache()
+            CustomStickerRepository.clearCache()
             clearDialogBitmapCaches()
         }
     }

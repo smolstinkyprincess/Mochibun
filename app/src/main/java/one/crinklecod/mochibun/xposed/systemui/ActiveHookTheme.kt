@@ -32,6 +32,7 @@ import one.crinklecod.mochibun.xposed.MochibunSystemUiHook.Companion.EXTRA_ACCEN
 import one.crinklecod.mochibun.xposed.MochibunSystemUiHook.Companion.EXTRA_CONTAINER
 import one.crinklecod.mochibun.xposed.MochibunSystemUiHook.Companion.EXTRA_PRIMARY
 import one.crinklecod.mochibun.xposed.MochibunSystemUiHook.Companion.EXTRA_SCRIM
+import one.crinklecod.mochibun.xposed.MochibunSystemUiHook.Companion.EXTRA_SHOW_CELLULAR_ICON
 import one.crinklecod.mochibun.xposed.MochibunSystemUiHook.Companion.EXTRA_TRACK
 import one.crinklecod.mochibun.xposed.systemui.LockscreenHooks.styleEmergencyButton
 import one.crinklecod.mochibun.xposed.systemui.LockscreenHooks.styleLockIconView
@@ -139,6 +140,7 @@ object ActiveHookTheme {
             }
         }
     @Volatile var lowBattery: Int = DEFAULT_LOW_BATTERY
+    @Volatile var showCellularStatusIcon: Boolean = false
 
     val notificationRows: MutableSet<View> =
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
@@ -253,6 +255,8 @@ internal object SystemUiHookRegistry {
 
     // Weak sets for tracking active hooked view instances across SystemUI
     internal val trackedDarkDispatchers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
+    internal val trackedSignalPolicies = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
+    internal val trackedMobileViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     internal val trackedBatteryViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
     internal val trackedVolumeDialogs = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
     internal val trackedTileViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
@@ -292,11 +296,12 @@ internal object SystemUiHookRegistry {
             val accentDeep = intent.getIntExtra(EXTRA_ACCENT_DEEP, ActiveHookTheme.DEFAULT_ACCENT_DEEP)
             val track = intent.getIntExtra(EXTRA_TRACK, ActiveHookTheme.DEFAULT_TRACK)
             val scrim = intent.getIntExtra(EXTRA_SCRIM, ActiveHookTheme.DEFAULT_SCRIM)
+            val showCellular = intent.getBooleanExtra(EXTRA_SHOW_CELLULAR_ICON, false)
 
             Log.d(
                 TAG,
-                "Received THEME_CHANGED broadcast: primary=#%08X container=#%08X accentDeep=#%08X track=#%08X scrim=#%08X".format(
-                    primary, container, accentDeep, track, scrim
+                "Received THEME_CHANGED broadcast: primary=#%08X container=#%08X accentDeep=#%08X track=#%08X scrim=#%08X showCellular=%s".format(
+                    primary, container, accentDeep, track, scrim, showCellular
                 )
             )
 
@@ -305,6 +310,7 @@ internal object SystemUiHookRegistry {
             ActiveHookTheme.accentDeep = accentDeep
             ActiveHookTheme.track = track
             ActiveHookTheme.scrim = scrim
+            ActiveHookTheme.showCellularStatusIcon = showCellular
 
             // Trigger invalidate and state re-application on all cached views
             refreshAllHookedViews()
@@ -349,6 +355,9 @@ internal object SystemUiHookRegistry {
     private fun refreshAllHookedViews() {
         mainHandler.post {
             try {
+                // 0. Cellular Signal Visibility (must run before DarkIconDispatcher refresh so newly visible mobile icons get tinted)
+                StatusBarHooks.refreshCellularVisibility()
+
                 // 1. Status Bar Icons & Clock (DarkIconDispatcherImpl)
                 for (dispatcher in trackedDarkDispatchers) {
                     try {

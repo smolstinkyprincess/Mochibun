@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
 import one.crinklecod.mochibun.data.repository.MochibunMediaState
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.ui.theme.LauncherTheme
@@ -557,6 +558,18 @@ fun NowPlayingCard(
                 frameTick = mascotTick,
                 size = 30.dp,
                 themeTintColor = theme.mascotTintColor
+            )
+        }
+
+        // Top-right corner is clear of the mascot pin, so purikura stamp pins cleanly there
+        val cornerStamp = rememberCornerDecoStamp()
+        if (cornerStamp != CornerDecoStamp.NONE) {
+            CornerDecoStampBadge(
+                stamp = cornerStamp,
+                size = 18.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-4).dp, y = (-7).dp)
             )
         }
     }

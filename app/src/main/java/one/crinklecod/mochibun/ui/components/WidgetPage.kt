@@ -62,6 +62,7 @@ import one.crinklecod.mochibun.core.widget.CollagePreset
 import one.crinklecod.mochibun.core.widget.DecoStyle
 import one.crinklecod.mochibun.core.widget.MochibunWidgetHost
 import one.crinklecod.mochibun.core.widget.NavDirection
+import one.crinklecod.mochibun.core.widget.StickerDesign
 import one.crinklecod.mochibun.core.widget.StickerKind
 import one.crinklecod.mochibun.core.widget.WidgetCanvasLayout
 import one.crinklecod.mochibun.core.widget.WidgetFrame
@@ -71,6 +72,8 @@ import one.crinklecod.mochibun.core.util.findActivity
 import one.crinklecod.mochibun.core.util.loadDownsampledPhotoBitmap
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
+import one.crinklecod.mochibun.data.repository.CustomSticker
+import one.crinklecod.mochibun.data.repository.CustomStickerRepository
 import one.crinklecod.mochibun.data.repository.WidgetRepository
 import one.crinklecod.mochibun.data.repository.currentCardBorderState
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
@@ -247,9 +250,14 @@ fun WidgetPage(
     // first-time placements stack in)
     val savedPlacements by WidgetRepository.placements.collectAsState()
     val nowPlayingMini by WidgetRepository.nowPlayingMini.collectAsState()
-    // Standalone stickers live only in the layout (unknown kinds from a newer build are skipped)
-    val stickerKeys = remember(savedPlacements) {
-        WidgetCanvasLayout.stickerKeys(savedPlacements).filter { WidgetCanvasLayout.stickerKindOf(it) != null }
+    val customStickers by CustomStickerRepository.stickers.collectAsState()
+    val customStickersById = remember(customStickers) { customStickers.associateBy { it.id } }
+    // Standalone stickers live only in the layout (unknown kinds or deleted custom stickers are skipped)
+    val stickerKeys = remember(savedPlacements, customStickersById) {
+        WidgetCanvasLayout.stickerKeys(savedPlacements).filter { key ->
+            WidgetCanvasLayout.stickerKindOf(key) != null ||
+                WidgetCanvasLayout.customStickerIdOf(key)?.let { it in customStickersById } == true
+        }
     }
     val canvasKeys = remember(mediaState.isPlaying, isSystemMonitorEnabled, isPhotoFrameEnabled, isStickyNoteEnabled, widgetSlots, stickerKeys) {
         buildList {
@@ -496,7 +504,7 @@ fun WidgetPage(
             Toast.makeText(context, "My Layout $slot is empty · save one first ♡", Toast.LENGTH_SHORT).show()
             return
         }
-        val updated = WidgetCanvasLayout.applySnapshot(layout, snapshot, cols)
+        val updated = WidgetCanvasLayout.applySnapshot(layout, snapshot, cols, customStickersById.keys)
         WidgetRepository.setPlacements(context, updated)
         presetsOpen = false
         SoundEffectManager.play(context, SoundEffect.SELECT)
@@ -518,9 +526,9 @@ fun WidgetPage(
         if (drawnRows > p.gridH) p.copy(gridH = drawnRows) else p
     }
 
-    fun addSticker(kind: StickerKind) {
+    fun placeStickerDesign(design: StickerDesign) {
         showStickerPicker = false
-        val added = WidgetCanvasLayout.addSticker(layout, kind, cols, occupiedFootprints())
+        val added = WidgetCanvasLayout.addStickerDesign(layout, design, cols, occupiedFootprints())
         if (added == null) {
             HapticManager.performBoundaryHaptic(context)
             Toast.makeText(context, "Sticker sheet is full (${WidgetCanvasLayout.MAX_STICKERS}) ♡", Toast.LENGTH_SHORT).show()
@@ -531,16 +539,25 @@ fun WidgetPage(
         SoundEffectManager.play(context, SoundEffect.SELECT)
     }
 
+    fun addSticker(kind: StickerKind) = placeStickerDesign(StickerDesign.BuiltIn(kind))
+
+    fun addCustomSticker(sticker: CustomSticker) = placeStickerDesign(StickerDesign.Custom(sticker.id))
+
     fun removeSticker(key: String) {
         if (key !in layout) return
         WidgetRepository.setPlacements(context, LinkedHashMap(layout).apply { remove(key) })
         SoundEffectManager.play(context, SoundEffect.BACK)
     }
 
-    /** Cycles a sticker to the next design in place; its key changes, so focus follows it. */
+    /** Cycles a sticker to the next built-in or custom design in place; focus follows the new key. */
     fun swapSticker(key: String) {
-        val kind = WidgetCanvasLayout.stickerKindOf(key) ?: return
-        val (updated, newKey) = WidgetCanvasLayout.swapSticker(layout, key, kind.next()) ?: return
+        val current = WidgetCanvasLayout.stickerDesignOf(key) ?: return
+        val catalog = StickerKind.entries.map { StickerDesign.BuiltIn(it) } +
+            customStickers.map { StickerDesign.Custom(it.id) }
+        if (catalog.isEmpty()) return
+        val currentIndex = catalog.indexOf(current)
+        val nextDesign = catalog[(currentIndex + 1) % catalog.size]
+        val (updated, newKey) = WidgetCanvasLayout.swapStickerDesign(layout, key, nextDesign) ?: return
         if (arrangeKey == key) {
             commitDraft()
             arrangeKey = newKey
@@ -1424,10 +1441,10 @@ fun WidgetPage(
                         // Tape / pins replace a custom 9-slice frame with a plain stitched border
                         val plainBorder = deco != DecoStyle.NONE
                         val isNative = appWidgetId == null
-                        val stickerKind = WidgetCanvasLayout.stickerKindOf(cardKey)
+                        val stickerDesign = WidgetCanvasLayout.stickerDesignOf(cardKey)
                         // Native cards grow to their content; the sticky note and stickers fill
                         // their slot exactly, like hosted widgets
-                        val growsWithContent = isNative && stickerKind == null &&
+                        val growsWithContent = isNative && stickerDesign == null &&
                             cardKey != WidgetCanvasLayout.KEY_STICKY_NOTE
                         // One unclipped wrapper per slot: carries the canvas position and zIndex,
                         // and lets tape, pins and focus glows draw past the card edge
@@ -1497,7 +1514,7 @@ fun WidgetPage(
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
-                                else -> if (stickerKind != null) {
+                                else -> if (stickerDesign != null) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -1510,7 +1527,18 @@ fun WidgetPage(
                                                 }
                                             }
                                     ) {
-                                        ScrapbookSticker(kind = stickerKind, modifier = Modifier.fillMaxSize())
+                                        when (stickerDesign) {
+                                            is StickerDesign.BuiltIn -> ScrapbookSticker(
+                                                kind = stickerDesign.kind,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            is StickerDesign.Custom -> customStickersById[stickerDesign.id]?.let { custom ->
+                                                CustomDieCutSticker(
+                                                    sticker = custom,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
                                     }
                                 } else {
                                     val slot = appWidgetId?.let { slotsById[it] }
@@ -1539,7 +1567,7 @@ fun WidgetPage(
                                     }
                                 }
                             }
-                            if (stickerKind == null) WidgetDecoOverlay(
+                            if (stickerDesign == null) WidgetDecoOverlay(
                                 deco = deco,
                                 // Pins avoid the corner a card already uses: Now Playing's mascot
                                 // (top-left), a hosted widget's ⋯ handle (top-right)
@@ -1759,9 +1787,9 @@ fun WidgetPage(
                     BuiltInPickerEntry(
                         label = "✿ Sticker",
                         subtitle = if (stickerCount < WidgetCanvasLayout.MAX_STICKERS) {
-                            "Built-in · scrapbook trim · $stickerCount/${WidgetCanvasLayout.MAX_STICKERS}"
+                            "Scrapbook & custom stickers · $stickerCount/${WidgetCanvasLayout.MAX_STICKERS}"
                         } else {
-                            "Built-in · sticker sheet full (${WidgetCanvasLayout.MAX_STICKERS}) ♡"
+                            "Sticker sheet full (${WidgetCanvasLayout.MAX_STICKERS}) ♡"
                         },
                         enabled = stickerCount < WidgetCanvasLayout.MAX_STICKERS,
                         onPick = {
@@ -1778,6 +1806,7 @@ fun WidgetPage(
                 placedCount = stickerKeys.size,
                 maxStickers = WidgetCanvasLayout.MAX_STICKERS,
                 onPick = { kind -> addSticker(kind) },
+                onPickCustom = { sticker -> addCustomSticker(sticker) },
                 onDismiss = { showStickerPicker = false }
             )
         }
@@ -1842,15 +1871,20 @@ fun WidgetPage(
             val id = WidgetCanvasLayout.appWidgetIdOf(key)
             if (key in canvasKeys && (id == null || slotsById.containsKey(id))) {
                 val info = id?.let { widgetInfos[it] }
-                val stickerKind = WidgetCanvasLayout.stickerKindOf(key)
+                val stickerDesign = WidgetCanvasLayout.stickerDesignOf(key)
+                val stickerLabel = when (stickerDesign) {
+                    is StickerDesign.BuiltIn -> stickerDesign.kind.label
+                    is StickerDesign.Custom -> customStickersById[stickerDesign.id]?.label ?: "Custom Sticker"
+                    null -> null
+                }
                 val isStickyNote = key == WidgetCanvasLayout.KEY_STICKY_NOTE
-                val label = remember(key, info) {
+                val label = remember(key, info, stickerLabel) {
                     when (key) {
                         WidgetCanvasLayout.KEY_NOW_PLAYING -> "Now Playing"
                         WidgetCanvasLayout.KEY_SYSTEM_MONITOR -> "System Monitor"
                         WidgetCanvasLayout.KEY_PHOTO_FRAME -> "Photo Frame"
                         WidgetCanvasLayout.KEY_STICKY_NOTE -> "Sticky Note"
-                        else -> stickerKind?.label
+                        else -> stickerLabel
                             ?: info?.loadLabel(context.packageManager)?.takeIf { it.isNotBlank() } ?: "Widget"
                     }
                 }
@@ -1864,7 +1898,7 @@ fun WidgetPage(
                     isHostedWidget = id != null,
                     canConfigure = info?.configure != null,
                     canUseControls = id != null && info != null && widgetFrames.containsKey(id),
-                    decoLabel = if (stickerKind != null) null else (layout[key]?.deco ?: DecoStyle.NONE).label,
+                    decoLabel = if (stickerDesign != null) null else (layout[key]?.deco ?: DecoStyle.NONE).label,
                     onCycleDeco = { cycleDeco(key) },
                     skinLabel = if (key == WidgetCanvasLayout.KEY_NOW_PLAYING) {
                         if (nowPlayingMini) "MiniDisc deck" else "Classic"
@@ -1879,15 +1913,19 @@ fun WidgetPage(
                                 showStickyEditor = true
                             }
                         )
-                        stickerKind != null -> listOf("⇄ Swap: ${stickerKind.label}" to { swapSticker(key) })
+                        stickerDesign != null -> listOf("⇄ Swap: $stickerLabel" to { swapSticker(key) })
                         else -> emptyList()
                     },
                     removeLabel = when {
                         isStickyNote -> "Hide sticky note"
-                        stickerKind != null -> "Remove sticker"
+                        stickerDesign != null -> "Remove sticker"
                         else -> null
                     },
-                    subtitle = if (stickerKind != null) "Sticker options ♡" else null,
+                    subtitle = when (stickerDesign) {
+                        is StickerDesign.Custom -> "Custom sticker ♡"
+                        is StickerDesign.BuiltIn -> "Sticker options ♡"
+                        null -> null
+                    },
                     onArrange = {
                         optionsKey = null
                         if (arrangeKey != key) enterArrange(key)
@@ -1910,7 +1948,7 @@ fun WidgetPage(
                                     PreferencesManager.setQuickMemoDisplayMode(context, QuickMemoDisplayMode.TICKER)
                                 }
                             }
-                            stickerKind != null -> removeSticker(key)
+                            stickerDesign != null -> removeSticker(key)
                             else -> id?.let { removeWidget(it) }
                         }
                     },
@@ -1948,7 +1986,8 @@ private fun WidgetHeader(
             containerColor = ActiveTheme.surface,
             borderColor = ActiveTheme.cardBorder,
             beadBorderColor = ActiveTheme.accentDeep.copy(alpha = 0.45f),
-            showCornerBows = false
+            showCornerBows = false,
+            showCornerDecoStamp = false
         ) {
             Box(
                 modifier = Modifier

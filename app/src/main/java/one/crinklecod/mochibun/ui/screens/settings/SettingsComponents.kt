@@ -327,8 +327,10 @@ fun SettingsCard(
     categoryTitle: String,
     modifier: Modifier = Modifier,
     borderStyleOverride: CardBorderStyle? = null,
+    isFocused: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val focused = isFocused.unlessBackPillFocused()
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -342,8 +344,16 @@ fun SettingsCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(ActiveTheme.surfaceTint.copy(alpha = 0.35f))
-                    .border(1.dp, ActiveTheme.cardBorder.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    .background(ActiveTheme.surfaceTint.copy(alpha = if (focused) 0.6f else 0.35f))
+                    .border(
+                        width = 1.dp,
+                        color = if (focused) {
+                            ActiveTheme.accentDeep.copy(alpha = 0.7f)
+                        } else {
+                            ActiveTheme.cardBorder.copy(alpha = 0.6f)
+                        },
+                        shape = RoundedCornerShape(8.dp)
+                    )
                     .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
                 Text(
@@ -359,12 +369,13 @@ fun SettingsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { clip = false }
+                .softGlowFocus(isSelected = focused, cornerRadius = 22.dp)
                 .then(
                     if (borderStyleOverride != null) {
                         // Place border before background (with clip = false and no outer clip) so
                         // outward lace scallops and inner softGlowFocus halos render unclipped.
                         Modifier
-                            .graphicsLayer { clip = false }
                             .mochibunCardBorder(
                                 cornerRadius = 22.dp,
                                 borderColor = ActiveTheme.cardBorder,

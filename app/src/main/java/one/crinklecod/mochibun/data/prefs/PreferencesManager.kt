@@ -41,6 +41,25 @@ enum class HomeMascotSize(val id: String, val label: String, val sizeDp: Int) {
 }
 
 /**
+ * Purikura pixel-art corner deco stamp pinned to cards and dialogs.
+ */
+enum class CornerDecoStamp(val id: String, val label: String) {
+    NONE("none", "None"),
+    RIBBON_BOW("ribbon_bow", "Ribbon Bow"),
+    STRAWBERRY("strawberry", "Strawberry"),
+    PIXEL_HEART("pixel_heart", "Pixel Heart"),
+    STAR_CLUSTER("star_cluster", "Star Cluster");
+
+    companion object {
+        fun fromId(id: String?): CornerDecoStamp =
+            entries.firstOrNull { it.id == id } ?: NONE
+    }
+
+    fun next(): CornerDecoStamp = entries[(ordinal + 1) % entries.size]
+    fun previous(): CornerDecoStamp = entries[(ordinal - 1 + entries.size) % entries.size]
+}
+
+/**
  * Destination where Quick Memo (`#` hold on Home) is surfaced.
  */
 enum class QuickMemoDisplayMode(val id: String, val label: String) {
@@ -270,6 +289,10 @@ object PreferencesManager {
     const val DEFAULT_SUB_DISPLAY_TICKER_DARK = false
     const val KEY_HOME_MASCOT_SIZE = "pref_home_mascot_size"
     val DEFAULT_HOME_MASCOT_SIZE = HomeMascotSize.SMALL.id
+    const val KEY_CORNER_DECO_STAMP = "pref_corner_deco_stamp"
+    val DEFAULT_CORNER_DECO_STAMP = CornerDecoStamp.NONE.id
+    const val KEY_SHOW_CELLULAR_STATUS_ICON = "pref_show_cellular_status_icon"
+    const val DEFAULT_SHOW_CELLULAR_STATUS_ICON = false
     const val KEY_QUICK_MEMO_TEXT = "pref_quick_memo_text"
     /** Quick Memo length cap (a keitai-sized sticky note). */
     const val QUICK_MEMO_MAX_CHARS = 140
@@ -396,6 +419,14 @@ object PreferencesManager {
     /** Preset size of the mascot sitting on the Home favorites card. */
     val homeMascotSize: StateFlow<HomeMascotSize>
         get() = AppearancePrefs.homeMascotSize
+
+    /** Selected purikura pixel-art corner deco stamp for cards and dialogs. */
+    val cornerDecoStamp: StateFlow<CornerDecoStamp>
+        get() = AppearancePrefs.cornerDecoStamp
+
+    /** Whether cellular signal bars & data-type icons are shown in the SystemUI status bar. */
+    val showCellularStatusIcon: StateFlow<Boolean>
+        get() = AppearancePrefs.showCellularStatusIcon
 
     /** Quick Memo text (`#` hold on Home); shown in the sub-display ticker when non-blank. */
     val quickMemoText: StateFlow<String>
@@ -524,6 +555,18 @@ object PreferencesManager {
 
     fun setHomeMascotSize(context: Context, size: HomeMascotSize) =
         AppearancePrefs.setHomeMascotSize(context, size)
+
+    fun getCornerDecoStamp(context: Context): CornerDecoStamp =
+        AppearancePrefs.getCornerDecoStamp(context)
+
+    fun setCornerDecoStamp(context: Context, stamp: CornerDecoStamp) =
+        AppearancePrefs.setCornerDecoStamp(context, stamp)
+
+    fun isShowCellularStatusIcon(context: Context): Boolean =
+        AppearancePrefs.isShowCellularStatusIcon(context)
+
+    fun setShowCellularStatusIcon(context: Context, enabled: Boolean) =
+        AppearancePrefs.setShowCellularStatusIcon(context, enabled)
 
     /** Saves the memo text (trimmed of trailing blank lines, capped at [QUICK_MEMO_MAX_CHARS]). */
     fun setQuickMemoText(context: Context, text: String) =

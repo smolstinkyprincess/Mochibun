@@ -2,6 +2,7 @@ package one.crinklecod.mochibun
 
 import one.crinklecod.mochibun.core.widget.CollagePreset
 import one.crinklecod.mochibun.core.widget.DecoStyle
+import one.crinklecod.mochibun.core.widget.StickerDesign
 import one.crinklecod.mochibun.core.widget.StickerKind
 import one.crinklecod.mochibun.core.widget.WidgetCanvasLayout
 import one.crinklecod.mochibun.core.widget.WidgetCanvasLayout.GAP
@@ -529,6 +530,29 @@ class WidgetCanvasLayoutTest {
         )
         val restored = WidgetCanvasLayout.applySnapshot(linkedMapOf("a" to WidgetPlacement(0, 10, 8, 6, 0f)), snapshot, cols)
         assertEquals(setOf("a"), restored.keys)
+    }
+
+    @Test
+    fun `custom stickers round-trip keys, swap designs, and restore in valid snapshots`() {
+        val (withCustom, key1) = WidgetCanvasLayout.addCustomSticker(emptyMap(), "cs_100", cols)!!
+        assertTrue(WidgetCanvasLayout.isStickerKey(key1))
+        assertNull(WidgetCanvasLayout.stickerKindOf(key1))
+        assertEquals("cs_100", WidgetCanvasLayout.customStickerIdOf(key1))
+        assertEquals(StickerDesign.Custom("cs_100"), WidgetCanvasLayout.stickerDesignOf(key1))
+
+        val (swapped, key2) = WidgetCanvasLayout.swapStickerDesign(withCustom, key1, StickerDesign.BuiltIn(StickerKind.RIBBON))!!
+        assertEquals(StickerKind.RIBBON, WidgetCanvasLayout.stickerKindOf(key2))
+        assertNull(WidgetCanvasLayout.customStickerIdOf(key2))
+
+        assertNull(WidgetCanvasLayout.addCustomSticker(emptyMap(), "../bad_id", cols))
+
+        val snapshot = linkedMapOf(
+            key1 to WidgetPlacement(3, 4, S, S, 1f),
+            WidgetCanvasLayout.customStickerKey(2, "cs_deleted") to WidgetPlacement(6, 4, S, S, 2f)
+        )
+        val restored = WidgetCanvasLayout.applySnapshot(swapped, snapshot, cols, validCustomStickerIds = setOf("cs_100"))
+        assertTrue(key1 in restored)
+        assertFalse(WidgetCanvasLayout.customStickerKey(2, "cs_deleted") in restored)
     }
 }
 

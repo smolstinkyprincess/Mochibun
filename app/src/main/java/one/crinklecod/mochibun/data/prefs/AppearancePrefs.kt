@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import one.crinklecod.mochibun.data.model.AppDrawerSortMode
 import one.crinklecod.mochibun.data.model.CardBorderStyle
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_APP_DRAWER_SORT_MODE
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_CORNER_DECO_STAMP
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_CUSTOM_USER_NAME
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_FOLDER_SCATTER_LAYOUT
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_HOME_MASCOT_SIZE
@@ -13,6 +14,7 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_PHOTO_FRAME
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_PHOTO_FRAME_STYLE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_SUB_DISPLAY_TICKER_DARK
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_SUB_DISPLAY_TICKER_ENABLED
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_SHOW_CELLULAR_STATUS_ICON
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_SYSTEM_MONITOR_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_SYSTEM_MONITOR_INTERVAL
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_THEME_BORDER_STYLE
@@ -21,6 +23,7 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_THEME_PRESE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_WALLPAPER_OVERLAY_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_J2ME_AUTO_SYNC_ON_LAUNCH
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_APP_DRAWER_SORT_MODE
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_CORNER_DECO_STAMP
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_CUSTOM_USER_NAME
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_FOLDER_SCATTER_LAYOUT
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_HOME_MASCOT_SIZE
@@ -34,6 +37,7 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_PHOTO_FRAME_STY
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_PHOTO_FRAME_URI
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_SUB_DISPLAY_TICKER_DARK
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_SUB_DISPLAY_TICKER_ENABLED
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_SHOW_CELLULAR_STATUS_ICON
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_SYSTEM_MONITOR_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_SYSTEM_MONITOR_INTERVAL
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_THEME_BORDER_STYLE
@@ -118,6 +122,12 @@ internal object AppearancePrefs {
     /** Preset size of the mascot sitting on the Home favorites card. */
     val homeMascotSize: StateFlow<HomeMascotSize> = _homeMascotSize.asStateFlow()
 
+    private val _cornerDecoStamp = MutableStateFlow(CornerDecoStamp.NONE)
+    val cornerDecoStamp: StateFlow<CornerDecoStamp> = _cornerDecoStamp.asStateFlow()
+
+    private val _showCellularStatusIcon = MutableStateFlow(DEFAULT_SHOW_CELLULAR_STATUS_ICON)
+    val showCellularStatusIcon: StateFlow<Boolean> = _showCellularStatusIcon.asStateFlow()
+
     fun reload(prefs: SharedPreferences) {
         _isWallpaperOverlayEnabled.value = prefs.getBoolean(
             KEY_WALLPAPER_OVERLAY_ENABLED,
@@ -183,6 +193,13 @@ internal object AppearancePrefs {
         )
         _homeMascotSize.value = HomeMascotSize.fromId(
             prefs.getString(KEY_HOME_MASCOT_SIZE, DEFAULT_HOME_MASCOT_SIZE)
+        )
+        _cornerDecoStamp.value = CornerDecoStamp.fromId(
+            prefs.getString(KEY_CORNER_DECO_STAMP, DEFAULT_CORNER_DECO_STAMP)
+        )
+        _showCellularStatusIcon.value = prefs.getBoolean(
+            KEY_SHOW_CELLULAR_STATUS_ICON,
+            DEFAULT_SHOW_CELLULAR_STATUS_ICON
         )
     }
 
@@ -272,6 +289,35 @@ internal object AppearancePrefs {
     fun setHomeMascotSize(context: Context, size: HomeMascotSize) {
         getPrefs(context).edit().putString(KEY_HOME_MASCOT_SIZE, size.id).apply()
         _homeMascotSize.value = size
+    }
+
+    fun getCornerDecoStamp(context: Context): CornerDecoStamp =
+        if (initialized) {
+            _cornerDecoStamp.value
+        } else {
+            CornerDecoStamp.fromId(
+                getPrefs(context).getString(KEY_CORNER_DECO_STAMP, DEFAULT_CORNER_DECO_STAMP)
+            )
+        }
+
+    fun setCornerDecoStamp(context: Context, stamp: CornerDecoStamp) {
+        getPrefs(context).edit().putString(KEY_CORNER_DECO_STAMP, stamp.id).apply()
+        _cornerDecoStamp.value = stamp
+    }
+
+    fun isShowCellularStatusIcon(context: Context): Boolean =
+        if (initialized) {
+            _showCellularStatusIcon.value
+        } else {
+            getPrefs(context).getBoolean(
+                KEY_SHOW_CELLULAR_STATUS_ICON,
+                DEFAULT_SHOW_CELLULAR_STATUS_ICON
+            )
+        }
+
+    fun setShowCellularStatusIcon(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_SHOW_CELLULAR_STATUS_ICON, enabled).apply()
+        _showCellularStatusIcon.value = enabled
     }
 
     fun isFolderScatterLayout(context: Context): Boolean {

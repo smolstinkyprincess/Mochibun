@@ -168,6 +168,25 @@ object WidgetRepository {
         setPlacements(context, current.filterKeys { it !in keys })
     }
 
+    /** Removes canvas placements referencing deleted custom sticker [customId]. */
+    fun removeCustomStickerPlacements(context: Context, customId: String) {
+        ensureLoaded(context)
+        val current = _placements.value
+        val filtered = current.filterKeys { key -> WidgetCanvasLayout.customStickerIdOf(key) != customId }
+        if (filtered.size != current.size) setPlacements(context, filtered)
+    }
+
+    /** Drops any custom sticker placements whose IDs no longer exist in [validIds]. */
+    fun pruneMissingCustomStickers(context: Context, validIds: Set<String>) {
+        ensureLoaded(context)
+        val current = _placements.value
+        val filtered = current.filterKeys { key ->
+            val id = WidgetCanvasLayout.customStickerIdOf(key) ?: return@filterKeys true
+            id in validIds
+        }
+        if (filtered.size != current.size) setPlacements(context, filtered)
+    }
+
     fun pendingWidgetId(context: Context): Int? {
         val id = prefs(context).getInt(KEY_PENDING_WIDGET_ID, -1)
         return id.takeIf { it > 0 }

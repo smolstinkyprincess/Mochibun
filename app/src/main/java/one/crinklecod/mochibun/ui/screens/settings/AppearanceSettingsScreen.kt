@@ -66,6 +66,7 @@ import one.crinklecod.mochibun.data.repository.BundlePreviewData
 import one.crinklecod.mochibun.data.repository.CustomCardBorderManager
 import one.crinklecod.mochibun.data.repository.CustomCardBorderSource
 import one.crinklecod.mochibun.data.repository.CustomMascotManager
+import one.crinklecod.mochibun.data.repository.CustomStickerRepository
 import one.crinklecod.mochibun.data.repository.SystemFontSyncManager
 import one.crinklecod.mochibun.data.repository.ThemeBundleManager
 import one.crinklecod.mochibun.data.repository.TypographyManager
@@ -73,6 +74,7 @@ import one.crinklecod.mochibun.ui.components.MascotSpriteSource
 import one.crinklecod.mochibun.ui.components.MascotSpriteStore
 import one.crinklecod.mochibun.ui.components.getDigitFromKeyCode
 import one.crinklecod.mochibun.ui.components.mochibunCardBorder
+import one.crinklecod.mochibun.ui.dialogs.CustomStickersManagerDialog
 import one.crinklecod.mochibun.ui.dialogs.ExportBundleDialog
 import one.crinklecod.mochibun.ui.dialogs.PresetPreviewDialog
 import one.crinklecod.mochibun.ui.dialogs.ResizeWithKeyboard
@@ -80,6 +82,7 @@ import one.crinklecod.mochibun.ui.dialogs.isBackDismissKey
 import one.crinklecod.mochibun.ui.dialogs.isCenterActivateKey
 import one.crinklecod.mochibun.ui.dialogs.requestFocusSafely
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
+import one.crinklecod.mochibun.ui.theme.SystemUiThemeBridge
 import one.crinklecod.mochibun.ui.theme.loadSavedTheme
 import one.crinklecod.mochibun.ui.theme.saveTheme
 
@@ -137,13 +140,16 @@ internal enum class AppearanceWallpaperDecoRowId(val id: String) {
     RESET_MASCOT("reset_mascot"),
     MASCOT_SIZE("mascot_size"),
     ICON_PACK("icon_pack"),
-    WALLPAPER_STICKERS("wallpaper_stickers")
+    WALLPAPER_STICKERS("wallpaper_stickers"),
+    CUSTOM_STICKERS("custom_stickers"),
+    CORNER_DECO_STAMP("corner_deco_stamp")
 }
 
 internal enum class AppearanceWidgetsCardsRowId(val id: String) {
     SYSTEM_MONITOR("system_monitor"),
     MONITOR_INTERVAL("monitor_interval"),
-    PHOTO_FRAME("photo_frame")
+    PHOTO_FRAME("photo_frame"),
+    STATUS_BAR_CELLULAR_ICON("status_bar_cellular_icon")
 }
 
 internal fun appearanceTypographyBordersRows(
@@ -201,6 +207,8 @@ internal fun appearanceWallpaperDecoRows(
     add(AppearanceWallpaperDecoRowId.MASCOT_SIZE)
     add(AppearanceWallpaperDecoRowId.ICON_PACK)
     add(AppearanceWallpaperDecoRowId.WALLPAPER_STICKERS)
+    add(AppearanceWallpaperDecoRowId.CUSTOM_STICKERS)
+    add(AppearanceWallpaperDecoRowId.CORNER_DECO_STAMP)
 }
 
 internal fun appearanceWallpaperDecoRowIds(
@@ -214,6 +222,7 @@ internal fun appearanceWidgetsCardsRows(
     add(AppearanceWidgetsCardsRowId.SYSTEM_MONITOR)
     if (isSystemMonitorEnabled) add(AppearanceWidgetsCardsRowId.MONITOR_INTERVAL)
     add(AppearanceWidgetsCardsRowId.PHOTO_FRAME)
+    add(AppearanceWidgetsCardsRowId.STATUS_BAR_CELLULAR_ICON)
 }
 
 internal fun appearanceWidgetsCardsRowIds(
@@ -1587,6 +1596,7 @@ internal fun AppearanceWallpaperDecoSettingsScreen(
     onPickWallpaperClick: (() -> Unit)?,
     onResetWallpaperClick: (() -> Unit)?,
     hasCustomWallpaper: Boolean,
+    onNestedBackHandlerChanged: ((() -> Unit)?) -> Unit = {},
     initialFocusedIndex: Int = 0,
     onFocusedIndexChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier
@@ -1598,8 +1608,22 @@ internal fun AppearanceWallpaperDecoSettingsScreen(
 
     val isWallpaperOverlayEnabled by PreferencesManager.isWallpaperOverlayEnabled.collectAsState()
     val homeMascotSize by PreferencesManager.homeMascotSize.collectAsState()
+    val cornerDecoStamp by PreferencesManager.cornerDecoStamp.collectAsState()
     val mascotSource by MascotSpriteStore.source.collectAsState()
     val hasCustomMascot = mascotSource is MascotSpriteSource.Custom
+    val customStickers by CustomStickerRepository.stickers.collectAsState()
+    var showCustomStickersDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(showCustomStickersDialog) {
+        onNestedBackHandlerChanged(
+            if (showCustomStickersDialog) {
+                { showCustomStickersDialog = false }
+            } else {
+                null
+            }
+        )
+        onDispose { onNestedBackHandlerChanged(null) }
+    }
 
     val rows = remember(hasCustomWallpaper, hasCustomMascot) {
         appearanceWallpaperDecoRows(
@@ -1645,7 +1669,9 @@ internal fun AppearanceWallpaperDecoSettingsScreen(
         AppearanceWallpaperDecoRowId.RESET_MASCOT,
         AppearanceWallpaperDecoRowId.MASCOT_SIZE -> 0
         AppearanceWallpaperDecoRowId.ICON_PACK,
-        AppearanceWallpaperDecoRowId.WALLPAPER_STICKERS -> 1
+        AppearanceWallpaperDecoRowId.WALLPAPER_STICKERS,
+        AppearanceWallpaperDecoRowId.CUSTOM_STICKERS,
+        AppearanceWallpaperDecoRowId.CORNER_DECO_STAMP -> 1
         null -> 0
     }
 
@@ -1675,6 +1701,10 @@ internal fun AppearanceWallpaperDecoSettingsScreen(
             AppearanceWallpaperDecoRowId.ICON_PACK -> onOpenIconPackDialog?.invoke()
             AppearanceWallpaperDecoRowId.WALLPAPER_STICKERS ->
                 PreferencesManager.setWallpaperOverlayEnabled(context, !isWallpaperOverlayEnabled)
+            AppearanceWallpaperDecoRowId.CUSTOM_STICKERS ->
+                showCustomStickersDialog = true
+            AppearanceWallpaperDecoRowId.CORNER_DECO_STAMP ->
+                PreferencesManager.setCornerDecoStamp(context, cornerDecoStamp.next())
         }
     }
 
@@ -1725,16 +1755,26 @@ internal fun AppearanceWallpaperDecoSettingsScreen(
                 }
                 if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || native.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     if (event.type == KeyEventType.KeyDown) {
-                        if (rows.getOrNull(focusedIndex) == AppearanceWallpaperDecoRowId.MASCOT_SIZE) {
-                            val nextSize = if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                                homeMascotSize.previous()
-                            } else {
-                                homeMascotSize.next()
+                        when (rows.getOrNull(focusedIndex)) {
+                            AppearanceWallpaperDecoRowId.MASCOT_SIZE -> {
+                                val nextSize = if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                    homeMascotSize.previous()
+                                } else {
+                                    homeMascotSize.next()
+                                }
+                                PreferencesManager.setHomeMascotSize(context, nextSize)
+                                SoundEffectManager.play(context, SoundEffect.NAV)
                             }
-                            PreferencesManager.setHomeMascotSize(context, nextSize)
-                            SoundEffectManager.play(context, SoundEffect.NAV)
-                        } else {
-                            stepIndex(if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                            AppearanceWallpaperDecoRowId.CORNER_DECO_STAMP -> {
+                                val nextStamp = if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                    cornerDecoStamp.previous()
+                                } else {
+                                    cornerDecoStamp.next()
+                                }
+                                PreferencesManager.setCornerDecoStamp(context, nextStamp)
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                            }
+                            else -> stepIndex(if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -1824,9 +1864,44 @@ internal fun AppearanceWallpaperDecoSettingsScreen(
                         jumpNumber = jumpNumber(AppearanceWallpaperDecoRowId.WALLPAPER_STICKERS),
                         onCheckedChange = { PreferencesManager.setWallpaperOverlayEnabled(context, it) }
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SettingsNavigationRow(
+                        title = "Custom Stickers",
+                        subtitle = if (customStickers.isEmpty()) {
+                            "Import PNG/images from files or folder ✿"
+                        } else {
+                            "${customStickers.size}/${CustomStickerRepository.MAX_CUSTOM_STICKERS} imported · puffy die-cut"
+                        },
+                        docomoIndex = 131,
+                        isFocused = isRowFocused(AppearanceWallpaperDecoRowId.CUSTOM_STICKERS),
+                        jumpNumber = jumpNumber(AppearanceWallpaperDecoRowId.CUSTOM_STICKERS),
+                        onClick = { activateRow(AppearanceWallpaperDecoRowId.CUSTOM_STICKERS) }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SettingsStepperRow(
+                        title = "Corner Deco Stamp",
+                        subtitle = "Purikura pixel stamp on cards & dialogs ♡",
+                        valueDisplay = cornerDecoStamp.label,
+                        isFocused = isRowFocused(AppearanceWallpaperDecoRowId.CORNER_DECO_STAMP),
+                        jumpNumber = jumpNumber(AppearanceWallpaperDecoRowId.CORNER_DECO_STAMP),
+                        onDecrement = {
+                            PreferencesManager.setCornerDecoStamp(context, cornerDecoStamp.previous())
+                            SoundEffectManager.play(context, SoundEffect.NAV)
+                        },
+                        onIncrement = {
+                            PreferencesManager.setCornerDecoStamp(context, cornerDecoStamp.next())
+                            SoundEffectManager.play(context, SoundEffect.NAV)
+                        }
+                    )
                 }
             }
         }
+    }
+
+    if (showCustomStickersDialog) {
+        CustomStickersManagerDialog(
+            onDismiss = { showCustomStickersDialog = false }
+        )
     }
 }
 
@@ -1847,6 +1922,7 @@ internal fun AppearanceWidgetsCardsSettingsScreen(
     val isSystemMonitorEnabled by PreferencesManager.isSystemMonitorEnabled.collectAsState()
     val systemMonitorInterval by PreferencesManager.systemMonitorInterval.collectAsState()
     val isPhotoFrameEnabled by PreferencesManager.isPhotoFrameEnabled.collectAsState()
+    val showCellularStatusIcon by PreferencesManager.showCellularStatusIcon.collectAsState()
 
     val rows = remember(isSystemMonitorEnabled) {
         appearanceWidgetsCardsRows(isSystemMonitorEnabled)
@@ -1865,7 +1941,12 @@ internal fun AppearanceWidgetsCardsSettingsScreen(
     fun jumpNumber(row: AppearanceWidgetsCardsRowId): Int? =
         (rows.indexOf(row) + 1).takeIf { it in 1..MAX_JUMP_ROWS }
 
-    ScrollToFocusedItem(listState) { 0 }
+    fun targetCardIndex(): Int = when (rows.getOrNull(focusedIndex)) {
+        AppearanceWidgetsCardsRowId.STATUS_BAR_CELLULAR_ICON -> 1
+        else -> 0
+    }
+
+    ScrollToFocusedItem(listState) { targetCardIndex() }
 
     fun stepMonitorInterval(direction: Int) {
         val next = if (direction < 0) {
@@ -1898,6 +1979,10 @@ internal fun AppearanceWidgetsCardsSettingsScreen(
             AppearanceWidgetsCardsRowId.MONITOR_INTERVAL -> stepMonitorInterval(1)
             AppearanceWidgetsCardsRowId.PHOTO_FRAME ->
                 PreferencesManager.setPhotoFrameEnabled(context, !isPhotoFrameEnabled)
+            AppearanceWidgetsCardsRowId.STATUS_BAR_CELLULAR_ICON -> {
+                PreferencesManager.setShowCellularStatusIcon(context, !showCellularStatusIcon)
+                SystemUiThemeBridge.broadcastSavedTheme(context)
+            }
         }
     }
 
@@ -1996,6 +2081,22 @@ internal fun AppearanceWidgetsCardsSettingsScreen(
                         isFocused = isRowFocused(AppearanceWidgetsCardsRowId.PHOTO_FRAME),
                         jumpNumber = jumpNumber(AppearanceWidgetsCardsRowId.PHOTO_FRAME),
                         onCheckedChange = { PreferencesManager.setPhotoFrameEnabled(context, it) }
+                    )
+                }
+            }
+
+            item(contentType = "appearance_status_bar_card") {
+                SettingsCard(categoryTitle = "Status Bar") {
+                    SettingsToggleRow(
+                        title = "Status Bar Cellular Icon",
+                        subtitle = "Show mobile signal bars & 4G/LTE beside Wi-Fi (off keeps Wi-Fi only)",
+                        checked = showCellularStatusIcon,
+                        isFocused = isRowFocused(AppearanceWidgetsCardsRowId.STATUS_BAR_CELLULAR_ICON),
+                        jumpNumber = jumpNumber(AppearanceWidgetsCardsRowId.STATUS_BAR_CELLULAR_ICON),
+                        onCheckedChange = {
+                            PreferencesManager.setShowCellularStatusIcon(context, it)
+                            SystemUiThemeBridge.broadcastSavedTheme(context)
+                        }
                     )
                 }
             }

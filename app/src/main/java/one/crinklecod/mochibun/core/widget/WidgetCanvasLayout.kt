@@ -68,6 +68,15 @@ enum class StickerKind(val id: String, val label: String, val docomoIndex: Int? 
     }
 }
 
+/**
+ * Design backing a standalone canvas sticker: either a built-in [StickerKind] or an imported
+ * user custom sticker identified by its sanitized [id] under `filesDir/custom_stickers/`.
+ */
+sealed interface StickerDesign {
+    data class BuiltIn(val kind: StickerKind) : StickerDesign
+    data class Custom(val id: String) : StickerDesign
+}
+
 /** One-press auto-arrangements for the visible cards, meant as a starting point for D-pad tweaks. */
 enum class CollagePreset(val label: String) {
     CLASSIC_STACK("Stack"),
@@ -102,6 +111,8 @@ object WidgetCanvasLayout {
     const val KEY_STICKY_NOTE = "sticky_note"
     private const val APP_WIDGET_PREFIX = "app:"
     private const val STICKER_PREFIX = "sticker:"
+    const val CUSTOM_STICKER_PREFIX = "custom:"
+    private val CUSTOM_STICKER_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,64}$")
 
     /** Stickers are fixed 3x3-step (48dp) squares: small enough to tuck into a card's corner. */
     const val STICKER_SIZE = 3
@@ -116,14 +127,41 @@ object WidgetCanvasLayout {
 
     fun isStickerKey(key: String): Boolean = key.startsWith(STICKER_PREFIX)
 
+    fun isValidCustomStickerId(customId: String): Boolean = CUSTOM_STICKER_ID_REGEX.matches(customId)
+
     /** `sticker:<uid>:<kind>`: the uid keeps two stickers of the same kind apart. */
     fun stickerKey(uid: Int, kind: StickerKind): String = "$STICKER_PREFIX$uid:${kind.id}"
+
+    /** `sticker:<uid>:custom:<customId>`: references an imported sticker in `custom_stickers/`. */
+    fun customStickerKey(uid: Int, customId: String): String {
+        require(isValidCustomStickerId(customId)) { "Invalid custom sticker id: $customId" }
+        return "$STICKER_PREFIX$uid:$CUSTOM_STICKER_PREFIX$customId"
+    }
+
+    fun stickerKeyForDesign(uid: Int, design: StickerDesign): String = when (design) {
+        is StickerDesign.BuiltIn -> stickerKey(uid, design.kind)
+        is StickerDesign.Custom -> customStickerKey(uid, design.id)
+    }
 
     fun stickerUidOf(key: String): Int? =
         if (isStickerKey(key)) key.removePrefix(STICKER_PREFIX).substringBefore(':').toIntOrNull() else null
 
     fun stickerKindOf(key: String): StickerKind? =
         if (isStickerKey(key)) StickerKind.fromId(key.removePrefix(STICKER_PREFIX).substringAfter(':', "")) else null
+
+    fun customStickerIdOf(key: String): String? {
+        if (!isStickerKey(key)) return null
+        val afterUid = key.removePrefix(STICKER_PREFIX).substringAfter(':', "")
+        if (!afterUid.startsWith(CUSTOM_STICKER_PREFIX)) return null
+        val id = afterUid.removePrefix(CUSTOM_STICKER_PREFIX)
+        return id.takeIf(::isValidCustomStickerId)
+    }
+
+    fun stickerDesignOf(key: String): StickerDesign? {
+        stickerKindOf(key)?.let { return StickerDesign.BuiltIn(it) }
+        customStickerIdOf(key)?.let { return StickerDesign.Custom(it) }
+        return null
+    }
 
     fun stickerKeys(layout: Map<String, WidgetPlacement>): List<String> = layout.keys.filter(::isStickerKey)
 
@@ -361,10 +399,32 @@ object WidgetCanvasLayout {
         kind: StickerKind,
         cols: Int,
         occupied: Collection<WidgetPlacement> = layout.values
+    ): Pair<Map<String, WidgetPlacement>, String>? =
+        addStickerDesign(layout, StickerDesign.BuiltIn(kind), cols, occupied)
+
+    /**
+     * Adds a custom sticker identified by [customId] on top of every card, in the first free spot
+     * among [occupied]. Returns null if [MAX_STICKERS] are placed or [customId] is invalid.
+     */
+    fun addCustomSticker(
+        layout: Map<String, WidgetPlacement>,
+        customId: String,
+        cols: Int,
+        occupied: Collection<WidgetPlacement> = layout.values
+    ): Pair<Map<String, WidgetPlacement>, String>? {
+        if (!isValidCustomStickerId(customId)) return null
+        return addStickerDesign(layout, StickerDesign.Custom(customId), cols, occupied)
+    }
+
+    fun addStickerDesign(
+        layout: Map<String, WidgetPlacement>,
+        design: StickerDesign,
+        cols: Int,
+        occupied: Collection<WidgetPlacement> = layout.values
     ): Pair<Map<String, WidgetPlacement>, String>? {
         if (stickerKeys(layout).size >= MAX_STICKERS) return null
         val uid = (layout.keys.mapNotNull(::stickerUidOf).maxOrNull() ?: 0) + 1
-        val key = stickerKey(uid, kind)
+        val key = stickerKeyForDesign(uid, design)
         val (x, y) = freeStickerSpot(occupied, cols)
         val out = LinkedHashMap(layout)
         out[key] = WidgetPlacement(x, y, STICKER_SIZE, STICKER_SIZE, topZ(layout) + 1f)
@@ -376,10 +436,18 @@ object WidgetCanvasLayout {
         layout: Map<String, WidgetPlacement>,
         key: String,
         kind: StickerKind
+    ): Pair<Map<String, WidgetPlacement>, String>? =
+        swapStickerDesign(layout, key, StickerDesign.BuiltIn(kind))
+
+    /** Swaps the sticker under [key] for [design] in place (same spot, layer and list position). */
+    fun swapStickerDesign(
+        layout: Map<String, WidgetPlacement>,
+        key: String,
+        design: StickerDesign
     ): Pair<Map<String, WidgetPlacement>, String>? {
         val uid = stickerUidOf(key) ?: return null
         if (key !in layout) return null
-        val newKey = stickerKey(uid, kind)
+        val newKey = stickerKeyForDesign(uid, design)
         val out = LinkedHashMap<String, WidgetPlacement>(layout.size)
         layout.forEach { (k, p) -> out[if (k == key) newKey else k] = p }
         return out to newKey
@@ -398,7 +466,8 @@ object WidgetCanvasLayout {
     fun applySnapshot(
         layout: Map<String, WidgetPlacement>,
         snapshot: Map<String, WidgetPlacement>,
-        cols: Int
+        cols: Int,
+        validCustomStickerIds: Set<String> = emptySet()
     ): Map<String, WidgetPlacement> {
         val out = LinkedHashMap<String, WidgetPlacement>()
         layout.forEach { (key, p) ->
@@ -406,7 +475,9 @@ object WidgetCanvasLayout {
             snapshot[key]?.let { out[key] = clampFor(key, it, cols) } ?: run { out[key] = p }
         }
         snapshot.forEach { (key, p) ->
-            if (isStickerKey(key) && stickerKindOf(key) != null && stickerKeys(out).size < MAX_STICKERS) {
+            val recognized = stickerKindOf(key) != null ||
+                (customStickerIdOf(key)?.let { it in validCustomStickerIds } == true)
+            if (isStickerKey(key) && recognized && stickerKeys(out).size < MAX_STICKERS) {
                 out[key] = clampFor(key, p, cols)
             }
         }

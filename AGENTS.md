@@ -20,7 +20,7 @@ Every architectural and UI decision in Mochibun is governed by the physical and 
 - **System Memory (RAM):** ~1.8–2.0 GB physical RAM.
 - **Display:** Fixed **480 × 800** portrait viewport (3:5 aspect ratio, ~240 DPI).
 - **OS & Runtime:** Android 12 (API 31). Note that OEM/SELinux policies lock down user-space ART ahead-of-time compilation (`cmd package compile` fails with `kDex2oatExec` / exit code 72), meaning classes execute under runtime JIT—hot-path allocations and reflection overhead must be kept minimal. A bundled Baseline Profile (`app/src/main/baseline-prof.txt` + `androidx.profileinstaller`) pre-compiles critical launcher/IME/compose paths on install when permitted.
-- **Secondary Community Targets:** `minSdk = 27` (Android 8.1+, `compileSdk = 37`, `targetSdk = 31`, currently `versionCode = 26` / `versionName = "2.9.0"`) allows installation on older Japanese Keitai phones (e.g., Kyocera `902KC` / `KYF42`), though they remain community-untested. Always guard API 28+ calls with `Build.VERSION.SDK_INT` (keep `./gradlew lintDebug` at 0 `NewApi` errors) and keep Android 12-only theme attributes isolated in `res/values-v31/`.
+- **Secondary Community Targets:** `minSdk = 27` (Android 8.1+, `compileSdk = 37`, `targetSdk = 31`, currently `versionCode = 28` / `versionName = "2.10.2"`) allows installation on older Japanese Keitai phones (e.g., Kyocera `902KC` / `KYF42`), though they remain community-untested. Always guard API 28+ calls with `Build.VERSION.SDK_INT` (keep `./gradlew lintDebug` at 0 `NewApi` errors) and keep Android 12-only theme attributes isolated in `res/values-v31/`.
 - **Privilege Tiers:**
   - **Unrooted (Base):** Must function cleanly out of the box without root or LSPosed. Optional `MochibunAccessibilityService` (`canRetrieveWindowContent="false"`, zero event types requested) provides non-root virtual cursor gesture taps/scrolls, global actions, and soft-key/cursor key routing when enabled.
   - **Root (`libsu` via Magisk):** Unlocks zero-latency native `evdev` touch/key injection (`evinject`), hardware Hall-switch lid monitoring (`/dev/input/event0`), AW22xxx outer clamshell LED control, in-place Wi-Fi/Bluetooth quick toggles, QuickSwitch recents fallback (`dumpsys` + task snapshots), and root self-healing watchdogs.
@@ -67,6 +67,12 @@ Understanding how Mochibun evolved explains why specific patterns exist today:
 10. **v2.9.0 (Freeform Scrapbook Widgets Page):**
   - Widgets Page (Page 0) is now a freeform canvas (`core/widget/WidgetCanvasLayout.kt`) with a D-pad Arrange Mode (`*` or hold `OK`) to Move, Resize, and Layer/Overlap cards.
   - Added per-widget scrapbook deco (washi tape, corner tape, puffy bow/heart) and standalone canvas stickers (puffy vectors + 1-bit Docomo glyphs) in `ui/components/WidgetDecorations.kt`, a ruled Sticky Note card (`KEY_STICKY_NOTE_ENABLED` / `KEY_STICKY_NOTE_TEXT`, synced with Quick Memo), MiniDisc Now Playing and candy-block System Monitor skins, and 3 collage presets + 2 saveable custom preset slots persisted by `WidgetRepository`.
+11. **v2.10.0 – v2.10.2 (BLE Companion, Custom Die-Cut Stickers, Purikura Stamps, Hook & Perf Polish):**
+  - `v2.10.0` (`versionCode = 27`): Added opt-in Mochiwalker BLE Companion GATT server (`pet/PetBleCompanionServer.kt`, `PetBleProtocol.kt`) for external ESP32-S3 e-paper keychains.
+  - `v2.10.2` (`versionCode = 28`, rolling up `2.10.1` fixes):
+    - Moved interactive volume-to-media routing in `MochibunKeyHook` from `interceptKeyBeforeQueueing` to post-chord `interceptKeyBeforeDispatching` so stock `Vol Down + End/Power` screenshots work undisturbed; added 2-way Quick Memo ↔ Post-It sync, and made `isPetPillOpen` non-modal on Home (`HomeScreen`) so Favorites remain browsable during the Pet Pill timer.
+    - Added SAF/private-storage custom stickers with puffy white die-cut borders (`CustomStickerRepository`, `DieCutStickerProcessor`), pixel purikura corner deco stamps (`CornerDecoStamps`), non-Favorite Home `*`-hold Manner Mode toast (`KeitaiMannerModeToast`), and `showCellularStatusIcon` SystemUI toggle (`StatusBarHooks`).
+    - Isolated Home D-pad focus providers/animations across `MainLauncher`, `HomeScreen`, and `KaomojiWheel`, and added caching/diffing in `CursorOverlayView`, `RootTouchInjector`, and `LidLedAnimationRepository`.
 
 ---
 

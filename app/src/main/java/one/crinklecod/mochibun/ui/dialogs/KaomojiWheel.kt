@@ -2,7 +2,6 @@ package one.crinklecod.mochibun.ui.dialogs
 
 import android.content.Context
 import android.view.KeyEvent
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -732,112 +732,175 @@ private fun KaomojiWheelCanvas(
     bodyStroke: Stroke,
     glowStrokes: Array<Stroke>
 ) {
-    Canvas(
+    // Precompute stage-indexed colors once per theme change so onDrawBehind allocates zero Color objects.
+    val catCount = state.categories.size
+    val clipCount = ClipboardRingRepository.MAX_RING_PETALS
+    val glowPassColorsCat = remember(glowColor) {
+        Array(4) { g -> glowColor.copy(alpha = GLOW_ALPHAS[g]) }
+    }
+    val glowPassColorsItem = remember(glowColor) {
+        Array(4) { g -> glowColor.copy(alpha = GLOW_ALPHAS[g] * 0.55f) }
+    }
+    val selectedFillCat = remember(glowColor, selectedFillAlpha) {
+        glowColor.copy(alpha = selectedFillAlpha)
+    }
+    val selectedFillItem = remember(glowColor, selectedFillAlpha) {
+        glowColor.copy(alpha = selectedFillAlpha * 0.55f)
+    }
+    val baseSelectedOutline = if (isDarkTheme) appActionColor else plumOutline
+    val selectedOutlineCat = baseSelectedOutline
+    val selectedOutlineItem = remember(baseSelectedOutline) {
+        baseSelectedOutline.copy(alpha = 0.65f)
+    }
+    val unselectedFillCat = remember(surfaceTint, unselectedFillAlpha) {
+        surfaceTint.copy(alpha = unselectedFillAlpha)
+    }
+    val unselectedFillItem = remember(surfaceTint, unselectedFillAlpha) {
+        surfaceTint.copy(alpha = unselectedFillAlpha * 0.45f)
+    }
+    val unselectedBorderCat = remember(plumOutline) {
+        plumOutline.copy(alpha = 0.30f)
+    }
+    val unselectedBorderItem = remember(plumOutline) {
+        plumOutline.copy(alpha = 0.30f * 0.45f)
+    }
+
+    Box(
         modifier = Modifier
             .size(wheelDiameter)
             .graphicsLayer { clip = false }
-    ) {
-        val isClipMode = state.mode == WheelMode.CLIPBOARD_SNIPPETS
-        val isItemStage = state.stage == WheelStage.ITEM
-        val petalCount = if (isClipMode) ClipboardRingRepository.MAX_RING_PETALS else state.categories.size
-        val selectedPetal = if (isClipMode) state.clipWedgeIndex else state.categoryIndex
+            .drawWithCache {
+                val centerX = size.width / 2f
+                val centerY = size.height / 2f
+                val rInnerPx = rInner.toPx()
+                val rOuterPx = rOuter.toPx()
+                val rMidPx = rMid.toPx()
 
-        val centerPx = Offset(size.width / 2f, size.height / 2f)
-        val rInnerPx = rInner.toPx()
-        val rOuterPx = rOuter.toPx()
-        val rMidPx = rMid.toPx()
-
-        val gapAngle = 5f
-        val sweepAngle = (360f / petalCount) - gapAngle
-        val ringDimFactor = if (isItemStage) 0.55f else 1f
-        val unselectedDimFactor = if (isItemStage) 0.45f else 1f
-
-        for (i in 0 until petalCount) {
-            val centerAngle = -90f + i * (360f / petalCount)
-            val startAngle = centerAngle - sweepAngle / 2f
-            val isSelected = (i == selectedPetal)
-
-            if (isSelected) {
-                // Concentric glow passes matching softGlowFocus
-                for (g in 0 until 4) {
+                val midTopLeft = Offset(centerX - rMidPx, centerY - rMidPx)
+                val midSize = Size(rMidPx * 2f, rMidPx * 2f)
+                val outerTopLeft = Offset(centerX - rOuterPx, centerY - rOuterPx)
+                val outerSize = Size(rOuterPx * 2f, rOuterPx * 2f)
+                val innerTopLeft = Offset(centerX - rInnerPx, centerY - rInnerPx)
+                val innerSize = Size(rInnerPx * 2f, rInnerPx * 2f)
+                val glowTopLefts = Array(4) { g ->
                     val expansion = GLOW_EXPANSIONS_DP[g] * density
-                    drawArc(
-                        color = glowColor.copy(alpha = GLOW_ALPHAS[g] * ringDimFactor),
-                        startAngle = startAngle - 1f,
-                        sweepAngle = sweepAngle + 2f,
-                        useCenter = false,
-                        topLeft = Offset(centerPx.x - rMidPx - expansion, centerPx.y - rMidPx - expansion),
-                        size = Size((rMidPx + expansion) * 2f, (rMidPx + expansion) * 2f),
-                        style = glowStrokes[g]
-                    )
+                    Offset(centerX - rMidPx - expansion, centerY - rMidPx - expansion)
+                }
+                val glowSizes = Array(4) { g ->
+                    val expansion = GLOW_EXPANSIONS_DP[g] * density
+                    Size((rMidPx + expansion) * 2f, (rMidPx + expansion) * 2f)
                 }
 
-                // Selected petal body fill
-                drawArc(
-                    color = glowColor.copy(alpha = selectedFillAlpha * ringDimFactor),
-                    startAngle = startAngle,
-                    sweepAngle = sweepAngle,
-                    useCenter = false,
-                    topLeft = Offset(centerPx.x - rMidPx, centerPx.y - rMidPx),
-                    size = Size(rMidPx * 2f, rMidPx * 2f),
-                    style = bodyStroke
-                )
+                val gapAngle = 5f
+                val catSweepAngle = (360f / catCount) - gapAngle
+                val catStartAngles = FloatArray(catCount) { i ->
+                    (-90f + i * (360f / catCount)) - catSweepAngle / 2f
+                }
+                val clipSweepAngle = (360f / clipCount) - gapAngle
+                val clipStartAngles = if (clipCount == catCount) {
+                    catStartAngles
+                } else {
+                    FloatArray(clipCount) { i ->
+                        (-90f + i * (360f / clipCount)) - clipSweepAngle / 2f
+                    }
+                }
 
-                // Soft outline
-                val selectedOutline = (if (isDarkTheme) appActionColor else plumOutline)
-                    .copy(alpha = if (isItemStage) 0.65f else 1f)
-                drawArc(
-                    color = selectedOutline,
-                    startAngle = startAngle,
-                    sweepAngle = sweepAngle,
-                    useCenter = false,
-                    topLeft = Offset(centerPx.x - rOuterPx, centerPx.y - rOuterPx),
-                    size = Size(rOuterPx * 2f, rOuterPx * 2f),
-                    style = HighlightBorderStroke
-                )
-                drawArc(
-                    color = selectedOutline,
-                    startAngle = startAngle,
-                    sweepAngle = sweepAngle,
-                    useCenter = false,
-                    topLeft = Offset(centerPx.x - rInnerPx, centerPx.y - rInnerPx),
-                    size = Size(rInnerPx * 2f, rInnerPx * 2f),
-                    style = HighlightBorderStroke
-                )
-            } else {
-                // Unselected translucent petal fill
-                drawArc(
-                    color = surfaceTint.copy(alpha = unselectedFillAlpha * unselectedDimFactor),
-                    startAngle = startAngle,
-                    sweepAngle = sweepAngle,
-                    useCenter = false,
-                    topLeft = Offset(centerPx.x - rMidPx, centerPx.y - rMidPx),
-                    size = Size(rMidPx * 2f, rMidPx * 2f),
-                    style = bodyStroke
-                )
+                onDrawBehind {
+                    val isClipMode = state.mode == WheelMode.CLIPBOARD_SNIPPETS
+                    val isItemStage = state.stage == WheelStage.ITEM
+                    val petalCount = if (isClipMode) clipCount else catCount
+                    val selectedPetal = if (isClipMode) state.clipWedgeIndex else state.categoryIndex
+                    val sweepAngle = if (isClipMode) clipSweepAngle else catSweepAngle
+                    val startAngles = if (isClipMode) clipStartAngles else catStartAngles
 
-                // Unselected subtle border
-                drawArc(
-                    color = plumOutline.copy(alpha = 0.30f * unselectedDimFactor),
-                    startAngle = startAngle,
-                    sweepAngle = sweepAngle,
-                    useCenter = false,
-                    topLeft = Offset(centerPx.x - rOuterPx, centerPx.y - rOuterPx),
-                    size = Size(rOuterPx * 2f, rOuterPx * 2f),
-                    style = ThinBorderStroke
-                )
-                drawArc(
-                    color = plumOutline.copy(alpha = 0.30f * unselectedDimFactor),
-                    startAngle = startAngle,
-                    sweepAngle = sweepAngle,
-                    useCenter = false,
-                    topLeft = Offset(centerPx.x - rInnerPx, centerPx.y - rInnerPx),
-                    size = Size(rInnerPx * 2f, rInnerPx * 2f),
-                    style = ThinBorderStroke
-                )
+                    val glowPassColors = if (isItemStage) glowPassColorsItem else glowPassColorsCat
+                    val selectedFill = if (isItemStage) selectedFillItem else selectedFillCat
+                    val selectedOutline = if (isItemStage) selectedOutlineItem else selectedOutlineCat
+                    val unselectedFill = if (isItemStage) unselectedFillItem else unselectedFillCat
+                    val unselectedBorder = if (isItemStage) unselectedBorderItem else unselectedBorderCat
+
+                    for (i in 0 until petalCount) {
+                        val startAngle = startAngles[i]
+                        if (i == selectedPetal) {
+                            // Concentric glow passes matching softGlowFocus
+                            for (g in 0 until 4) {
+                                drawArc(
+                                    color = glowPassColors[g],
+                                    startAngle = startAngle - 1f,
+                                    sweepAngle = sweepAngle + 2f,
+                                    useCenter = false,
+                                    topLeft = glowTopLefts[g],
+                                    size = glowSizes[g],
+                                    style = glowStrokes[g]
+                                )
+                            }
+
+                            // Selected petal body fill
+                            drawArc(
+                                color = selectedFill,
+                                startAngle = startAngle,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = midTopLeft,
+                                size = midSize,
+                                style = bodyStroke
+                            )
+
+                            // Soft outline
+                            drawArc(
+                                color = selectedOutline,
+                                startAngle = startAngle,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = outerTopLeft,
+                                size = outerSize,
+                                style = HighlightBorderStroke
+                            )
+                            drawArc(
+                                color = selectedOutline,
+                                startAngle = startAngle,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = innerTopLeft,
+                                size = innerSize,
+                                style = HighlightBorderStroke
+                            )
+                        } else {
+                            // Unselected translucent petal fill
+                            drawArc(
+                                color = unselectedFill,
+                                startAngle = startAngle,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = midTopLeft,
+                                size = midSize,
+                                style = bodyStroke
+                            )
+
+                            // Unselected subtle border
+                            drawArc(
+                                color = unselectedBorder,
+                                startAngle = startAngle,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = outerTopLeft,
+                                size = outerSize,
+                                style = ThinBorderStroke
+                            )
+                            drawArc(
+                                color = unselectedBorder,
+                                startAngle = startAngle,
+                                sweepAngle = sweepAngle,
+                                useCenter = false,
+                                topLeft = innerTopLeft,
+                                size = innerSize,
+                                style = ThinBorderStroke
+                            )
+                        }
+                    }
+                }
             }
-        }
-    }
+    )
 }
 
 @Composable
@@ -969,6 +1032,106 @@ private fun BoxScope.KaomojiWheelCenterHub(
     onConfirm: () -> Unit
 ) {
     val context = LocalContext.current
+    val hubDiameter = (rInner * 2f) - 4.dp
+    val itemGlowRingColor = remember(glowColor) { glowColor.copy(alpha = 0.65f) }
+    val itemBgColor = remember(cardBackground) { cardBackground.copy(alpha = 0.96f) }
+    val catBorderColor = remember(plumOutline) { plumOutline.copy(alpha = 0.85f) }
+
+    val onHubClick = remember(state, context, onConfirm) {
+        {
+            if (state.stage == WheelStage.CATEGORY) {
+                val isClipMode = state.mode == WheelMode.CLIPBOARD_SNIPPETS
+                val locked = if (isClipMode) state.lockClip() else state.lockCategory()
+                if (locked) {
+                    SoundEffectManager.play(context, SoundEffect.SELECT)
+                } else {
+                    performBoundaryHaptic(context)
+                }
+            } else {
+                onConfirm()
+            }
+        }
+    }
+
+    // Keep outer bounds fixed at hubDiameter + 4.dp and defer stage ring/background/border
+    // styling to draw phase so toggling stage never recomposes or relayouts the hub container.
+    Box(
+        modifier = Modifier
+            .size(hubDiameter + 4.dp)
+            .align(Alignment.Center)
+            .drawWithCache {
+                val glowStrokeWidth = 2.5.dp.toPx()
+                val glowStroke = Stroke(width = glowStrokeWidth)
+                val glowRadius = (size.minDimension - glowStrokeWidth) / 2f
+
+                val hubPx = hubDiameter.toPx()
+                val hubRadius = hubPx / 2f
+                val itemBorderWidth = 2.4.dp.toPx()
+                val itemBorderStroke = Stroke(width = itemBorderWidth)
+                val itemBorderRadius = hubRadius - itemBorderWidth / 2f
+                val catBorderWidth = 1.8.dp.toPx()
+                val catBorderStroke = Stroke(width = catBorderWidth)
+                val catBorderRadius = hubRadius - catBorderWidth / 2f
+
+                onDrawBehind {
+                    val isItemStage = state.stage == WheelStage.ITEM
+                    if (isItemStage) {
+                        drawCircle(
+                            color = itemGlowRingColor,
+                            radius = glowRadius,
+                            style = glowStroke
+                        )
+                        drawCircle(
+                            color = itemBgColor,
+                            radius = hubRadius
+                        )
+                        drawCircle(
+                            color = plumOutline,
+                            radius = itemBorderRadius,
+                            style = itemBorderStroke
+                        )
+                    } else {
+                        drawCircle(
+                            color = cardBackground,
+                            radius = hubRadius
+                        )
+                        drawCircle(
+                            color = catBorderColor,
+                            radius = catBorderRadius,
+                            style = catBorderStroke
+                        )
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(hubDiameter)
+                .clip(CircleShape)
+                .clickable(onClick = onHubClick)
+                .padding(4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            KaomojiWheelHubContent(
+                state = state,
+                activeCategoryRose = activeCategoryRose,
+                activeKaomojiPlum = activeKaomojiPlum,
+                stepperPlum = stepperPlum,
+                helperRose = helperRose
+            )
+        }
+    }
+}
+
+@Composable
+private fun KaomojiWheelHubContent(
+    state: KaomojiWheelState,
+    activeCategoryRose: Color,
+    activeKaomojiPlum: Color,
+    stepperPlum: Color,
+    helperRose: Color
+) {
     val isClipMode = state.mode == WheelMode.CLIPBOARD_SNIPPETS
     val isItemStage = state.stage == WheelStage.ITEM
     val categories = state.categories
@@ -977,226 +1140,184 @@ private fun BoxScope.KaomojiWheelCenterHub(
     val clipEntries = state.clipEntries
     val currentClip = state.currentClip
 
-    val hubDiameter = (rInner * 2f) - 4.dp
-    Box(
-        modifier = Modifier
-            .size(if (isItemStage) hubDiameter + 4.dp else hubDiameter)
-            .align(Alignment.Center)
-            .then(
-                if (isItemStage) {
-                    Modifier.border(2.5.dp, glowColor.copy(alpha = 0.65f), CircleShape)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(if (isItemStage) 2.dp else 0.dp),
-        contentAlignment = Alignment.Center
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(hubDiameter)
-                .clip(CircleShape)
-                .background(if (isItemStage) cardBackground.copy(alpha = 0.96f) else cardBackground)
-                .border(
-                    width = if (isItemStage) 2.4.dp else 1.8.dp,
-                    color = if (isItemStage) plumOutline else plumOutline.copy(alpha = 0.85f),
-                    shape = CircleShape
+        when {
+            !isClipMode && isItemStage -> {
+                val isWideKaomoji = currentKaomoji.length > 13
+                val displayedKaomoji = rememberSteppedTickerText(
+                    text = currentKaomoji,
+                    visibleCharCount = 13,
+                    enabled = isWideKaomoji
                 )
-                .clickable {
-                    if (state.stage == WheelStage.CATEGORY) {
-                        val locked = if (isClipMode) state.lockClip() else state.lockCategory()
-                        if (locked) {
-                            SoundEffectManager.play(context, SoundEffect.SELECT)
-                        } else {
-                            performBoundaryHaptic(context)
-                        }
-                    } else {
-                        onConfirm()
-                    }
-                }
-                .padding(4.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                when {
-                    !isClipMode && isItemStage -> {
-                        val isWideKaomoji = currentKaomoji.length > 13
-                        val displayedKaomoji = rememberSteppedTickerText(
-                            text = currentKaomoji,
-                            visibleCharCount = 13,
-                            enabled = isWideKaomoji
-                        )
-                        Text(
-                            text = "♥ ${currentCategory.shortLabel} ♥",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = activeCategoryRose,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = displayedKaomoji,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = activeKaomojiPlum,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = if (isWideKaomoji) TextOverflow.Clip else TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 1.dp)
-                        )
-                        Text(
-                            text = "${wheelDigitBadge(state.itemIndex)}  ${state.itemIndex + 1} / ${currentCategory.items.size}",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = stepperPlum,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "♥ Center: Insert ♥",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = helperRose,
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
-                    }
-                    !isClipMode -> {
-                        Text(
-                            text = "♥ ${currentCategory.shortLabel} ♥",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = activeCategoryRose,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = currentKaomoji,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = activeKaomojiPlum,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 1.dp)
-                        )
-                        Text(
-                            text = "♡ ${state.categoryIndex + 1} / ${categories.size} ♡",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = stepperPlum
-                        )
-                        Text(
-                            text = "♥ Center: Open ♥",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = helperRose,
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
-                    }
-                    isItemStage && currentClip != null -> {
-                        Text(
-                            text = if (currentClip.pinned) "★ Snippet ★" else "✂ Clip ✂",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = activeCategoryRose,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = clipPetalLabel(currentClip.copy(pinned = false), maxChars = 10),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = activeKaomojiPlum,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 1.dp)
-                        )
-                        Text(
-                            text = "${wheelDigitBadge(state.clipIndex)}  ${state.clipIndex + 1} / ${clipEntries.size}",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = stepperPlum,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "♥ Center: Insert ♥",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = helperRose,
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
-                    }
-                    currentClip == null -> {
-                        Text(
-                            text = if (clipEntries.isEmpty()) "✂ Empty ✂" else "✂ Slot ${state.clipWedgeIndex + 1} ✂",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = activeCategoryRose,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = if (clipEntries.isEmpty()) "no clips yet" else "empty slot",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = activeKaomojiPlum,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 1.dp)
-                        )
-                        Text(
-                            text = if (clipEntries.isEmpty()) "♡ 0 / 0 ♡" else "♡ ${state.clipWedgeIndex + 1} / ${ClipboardRingRepository.MAX_RING_PETALS} ♡",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = stepperPlum
-                        )
-                        Text(
-                            text = if (clipEntries.isEmpty()) "♥ Copy to Pin ♥" else "♥ Center: Open ♥",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = helperRose,
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
-                    }
-                    else -> {
-                        Text(
-                            text = if (currentClip.pinned) "★ Snippet ★" else "✂ Clip ✂",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = activeCategoryRose,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = clipPetalLabel(currentClip.copy(pinned = false), maxChars = 10),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = activeKaomojiPlum,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 1.dp)
-                        )
-                        Text(
-                            text = "♡ ${state.clipWedgeIndex + 1} / ${ClipboardRingRepository.MAX_RING_PETALS} ♡",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = stepperPlum
-                        )
-                        Text(
-                            text = "♥ Center: Open ♥",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = helperRose,
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = 1.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = "♥ ${currentCategory.shortLabel} ♥",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = activeCategoryRose,
+                    maxLines = 1
+                )
+                Text(
+                    text = displayedKaomoji,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = activeKaomojiPlum,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = if (isWideKaomoji) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 1.dp)
+                )
+                Text(
+                    text = "${wheelDigitBadge(state.itemIndex)}  ${state.itemIndex + 1} / ${currentCategory.items.size}",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = stepperPlum,
+                    maxLines = 1
+                )
+                Text(
+                    text = "♥ Center: Insert ♥",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = helperRose,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+            !isClipMode -> {
+                Text(
+                    text = "♥ ${currentCategory.shortLabel} ♥",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = activeCategoryRose,
+                    maxLines = 1
+                )
+                Text(
+                    text = currentKaomoji,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = activeKaomojiPlum,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 1.dp)
+                )
+                Text(
+                    text = "♡ ${state.categoryIndex + 1} / ${categories.size} ♡",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = stepperPlum
+                )
+                Text(
+                    text = "♥ Center: Open ♥",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = helperRose,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+            isItemStage && currentClip != null -> {
+                Text(
+                    text = if (currentClip.pinned) "★ Snippet ★" else "✂ Clip ✂",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = activeCategoryRose,
+                    maxLines = 1
+                )
+                Text(
+                    text = clipPetalLabel(currentClip.copy(pinned = false), maxChars = 10),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = activeKaomojiPlum,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 1.dp)
+                )
+                Text(
+                    text = "${wheelDigitBadge(state.clipIndex)}  ${state.clipIndex + 1} / ${clipEntries.size}",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = stepperPlum,
+                    maxLines = 1
+                )
+                Text(
+                    text = "♥ Center: Insert ♥",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = helperRose,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+            currentClip == null -> {
+                Text(
+                    text = if (clipEntries.isEmpty()) "✂ Empty ✂" else "✂ Slot ${state.clipWedgeIndex + 1} ✂",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = activeCategoryRose,
+                    maxLines = 1
+                )
+                Text(
+                    text = if (clipEntries.isEmpty()) "no clips yet" else "empty slot",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = activeKaomojiPlum,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 1.dp)
+                )
+                Text(
+                    text = if (clipEntries.isEmpty()) "♡ 0 / 0 ♡" else "♡ ${state.clipWedgeIndex + 1} / ${ClipboardRingRepository.MAX_RING_PETALS} ♡",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = stepperPlum
+                )
+                Text(
+                    text = if (clipEntries.isEmpty()) "♥ Copy to Pin ♥" else "♥ Center: Open ♥",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = helperRose,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+            else -> {
+                Text(
+                    text = if (currentClip.pinned) "★ Snippet ★" else "✂ Clip ✂",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = activeCategoryRose,
+                    maxLines = 1
+                )
+                Text(
+                    text = clipPetalLabel(currentClip.copy(pinned = false), maxChars = 10),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = activeKaomojiPlum,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = 1.dp)
+                )
+                Text(
+                    text = "♡ ${state.clipWedgeIndex + 1} / ${ClipboardRingRepository.MAX_RING_PETALS} ♡",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = stepperPlum
+                )
+                Text(
+                    text = "♥ Center: Open ♥",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = helperRose,
+                    maxLines = 1,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
             }
         }
     }

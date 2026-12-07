@@ -295,6 +295,7 @@ fun SettingsHubScreen(
                 onPickWallpaperClick = onPickWallpaperClick,
                 onResetWallpaperClick = onResetWallpaperClick,
                 hasCustomWallpaper = hasCustomWallpaper,
+                onNestedBackHandlerChanged = { navState.setNestedBackHandler("custom_stickers", it) },
                 initialFocusedIndex = navState.initialFocusFor(destination),
                 onFocusedIndexChange = { navState.saveFocusIfActive(destination, it) },
                 modifier = settingsModifier
@@ -393,6 +394,8 @@ fun SettingsHubScreen(
         SettingsDestination.About -> {
             AboutMochibunScreen(
                 onBack = { navState.popDestination(onClose) },
+                initialFocusedIndex = navState.initialFocusFor(destination),
+                onFocusedIndexChange = { navState.saveFocusIfActive(destination, it) },
                 modifier = settingsModifier
             )
         }

@@ -12,6 +12,8 @@ import one.crinklecod.mochibun.xposed.systemui.SystemUiHookRegistry.ensureReceiv
 import one.crinklecod.mochibun.xposed.systemui.SystemUiHookRegistry.trackedBatteryViews
 import one.crinklecod.mochibun.xposed.systemui.SystemUiHookRegistry.trackedCarrierTexts
 import one.crinklecod.mochibun.xposed.systemui.SystemUiHookRegistry.trackedDarkDispatchers
+import one.crinklecod.mochibun.xposed.systemui.SystemUiHookRegistry.trackedMobileViews
+import one.crinklecod.mochibun.xposed.systemui.SystemUiHookRegistry.trackedSignalPolicies
 
 /** Stage A/B: cellular signal & carrier text suppression, DarkIconDispatcher tinting, and the 4-heart BatteryMeterView. */
 internal object StatusBarHooks {
@@ -75,11 +77,12 @@ internal object StatusBarHooks {
     }
 
     /**
-     * A1: Suppress mobile signal strength icon, data-type indicators, and no-SIM badges.
+     * A1: Suppress mobile signal strength icon, data-type indicators, and no-SIM badges when
+     * [ActiveHookTheme.showCellularStatusIcon] is false; restore cleanly when toggled true.
      * Leaves Wi-Fi slot untouched.
      */
     private fun hookCellularSignal(classLoader: ClassLoader) {
-        // 1. Suppress StatusBarIconControllerImpl.setMobileIcons
+        // 1. Suppress StatusBarIconControllerImpl.setMobileIcons when cellular icon is hidden
         try {
             XposedHelpers.findAndHookMethod(
                 "com.android.systemui.statusbar.phone.StatusBarIconControllerImpl",
@@ -90,8 +93,10 @@ internal object StatusBarHooks {
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
-                            // Suppress adding or updating mobile icons in the status bar
-                            param.result = null
+                            if (!ActiveHookTheme.showCellularStatusIcon) {
+                                // Suppress adding or updating mobile icons in the status bar
+                                param.result = null
+                            }
                         } catch (t: Throwable) {
                             Log.d(TAG, "Error in StatusBarIconControllerImpl.setMobileIcons hook", t)
                         }
@@ -103,7 +108,7 @@ internal object StatusBarHooks {
             Log.d(TAG, "Failed to hook StatusBarIconControllerImpl.setMobileIcons", t)
         }
 
-        // 2. Hook StatusBarSignalPolicy to keep mHideMobile=true and clear no-SIM indicators
+        // 2. Hook StatusBarSignalPolicy to keep mHideMobile=true and clear no-SIM indicators when hidden
         try {
             val signalPolicyClass = XposedHelpers.findClass(
                 "com.android.systemui.statusbar.phone.StatusBarSignalPolicy",
@@ -116,11 +121,14 @@ internal object StatusBarHooks {
                     object : XC_MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             try {
-                                XposedHelpers.setBooleanField(param.thisObject, "mHideMobile", true)
-                                val slotMobile = XposedHelpers.getObjectField(param.thisObject, "mSlotMobile") as? String
-                                val iconController = XposedHelpers.getObjectField(param.thisObject, "mIconController")
-                                if (slotMobile != null && iconController != null) {
-                                    XposedHelpers.callMethod(iconController, "removeAllIconsForSlot", slotMobile)
+                                trackedSignalPolicies.add(param.thisObject)
+                                if (!ActiveHookTheme.showCellularStatusIcon) {
+                                    XposedHelpers.setBooleanField(param.thisObject, "mHideMobile", true)
+                                    val slotMobile = XposedHelpers.getObjectField(param.thisObject, "mSlotMobile") as? String
+                                    val iconController = XposedHelpers.getObjectField(param.thisObject, "mIconController")
+                                    if (slotMobile != null && iconController != null) {
+                                        XposedHelpers.callMethod(iconController, "removeAllIconsForSlot", slotMobile)
+                                    }
                                 }
                             } catch (t: Throwable) {
                                 Log.d(TAG, "Error in StatusBarSignalPolicy constructor hook", t)
@@ -131,7 +139,7 @@ internal object StatusBarHooks {
             }
             Log.d(TAG, "Installed hook: StatusBarSignalPolicy constructors")
 
-            // Keep mHideMobile=true if onTuningChanged is invoked
+            // Keep mHideMobile=true if onTuningChanged is invoked while hidden
             XposedHelpers.findAndHookMethod(
                 signalPolicyClass,
                 "onTuningChanged",
@@ -140,7 +148,10 @@ internal object StatusBarHooks {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         try {
-                            XposedHelpers.setBooleanField(param.thisObject, "mHideMobile", true)
+                            trackedSignalPolicies.add(param.thisObject)
+                            if (!ActiveHookTheme.showCellularStatusIcon) {
+                                XposedHelpers.setBooleanField(param.thisObject, "mHideMobile", true)
+                            }
                         } catch (t: Throwable) {
                             Log.d(TAG, "Error in StatusBarSignalPolicy.onTuningChanged hook", t)
                         }
@@ -149,7 +160,7 @@ internal object StatusBarHooks {
             )
             Log.d(TAG, "Installed hook: StatusBarSignalPolicy.onTuningChanged")
 
-            // Suppress no-SIM indicator updates
+            // Suppress no-SIM indicator updates when cellular icon is hidden
             XposedHelpers.findAndHookMethod(
                 signalPolicyClass,
                 "setNoSims",
@@ -158,8 +169,11 @@ internal object StatusBarHooks {
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
-                            param.args[0] = false
-                            param.args[1] = false
+                            trackedSignalPolicies.add(param.thisObject)
+                            if (!ActiveHookTheme.showCellularStatusIcon) {
+                                param.args[0] = false
+                                param.args[1] = false
+                            }
                         } catch (t: Throwable) {
                             Log.d(TAG, "Error in StatusBarSignalPolicy.setNoSims hook", t)
                         }
@@ -171,7 +185,7 @@ internal object StatusBarHooks {
             Log.d(TAG, "Failed to hook StatusBarSignalPolicy", t)
         }
 
-        // 3. Hook StatusBarMobileView to force GONE if any instance is created
+        // 3. Hook StatusBarMobileView to hide when suppressed and restore cleanly when enabled
         try {
             val mobileViewClass = XposedHelpers.findClass(
                 "com.android.systemui.statusbar.StatusBarMobileView",
@@ -184,9 +198,12 @@ internal object StatusBarHooks {
                     object : XC_MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             try {
-                                val view = param.thisObject as? View
-                                view?.visibility = View.GONE
-                                XposedHelpers.setBooleanField(param.thisObject, "mForceHidden", true)
+                                val view = param.thisObject as? View ?: return
+                                trackedMobileViews.add(view)
+                                if (!ActiveHookTheme.showCellularStatusIcon) {
+                                    view.visibility = View.GONE
+                                    XposedHelpers.setBooleanField(param.thisObject, "mForceHidden", true)
+                                }
                             } catch (t: Throwable) {
                                 Log.d(TAG, "Error in StatusBarMobileView constructor hook", t)
                             }
@@ -202,9 +219,9 @@ internal object StatusBarHooks {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         try {
-                            val view = param.thisObject as? View
-                            view?.visibility = View.GONE
-                            XposedHelpers.setBooleanField(param.thisObject, "mForceHidden", true)
+                            val view = param.thisObject as? View ?: return
+                            trackedMobileViews.add(view)
+                            syncMobileViewVisibility(view)
                         } catch (t: Throwable) {
                             Log.d(TAG, "Error in StatusBarMobileView.initViewState hook", t)
                         }
@@ -224,7 +241,9 @@ internal object StatusBarHooks {
                 object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
-                            param.args[0] = null
+                            if (!ActiveHookTheme.showCellularStatusIcon) {
+                                param.args[0] = null
+                            }
                         } catch (t: Throwable) {
                             Log.d(TAG, "Error in StatusBarMobileView.applyMobileState before hook", t)
                         }
@@ -232,9 +251,9 @@ internal object StatusBarHooks {
 
                     override fun afterHookedMethod(param: MethodHookParam) {
                         try {
-                            val view = param.thisObject as? View
-                            view?.visibility = View.GONE
-                            XposedHelpers.setBooleanField(param.thisObject, "mForceHidden", true)
+                            val view = param.thisObject as? View ?: return
+                            trackedMobileViews.add(view)
+                            syncMobileViewVisibility(view)
                         } catch (t: Throwable) {
                             Log.d(TAG, "Error in StatusBarMobileView.applyMobileState after hook", t)
                         }
@@ -244,6 +263,74 @@ internal object StatusBarHooks {
             Log.d(TAG, "Installed hook: StatusBarMobileView.applyMobileState")
         } catch (t: Throwable) {
             Log.d(TAG, "Failed to hook StatusBarMobileView", t)
+        }
+    }
+
+    internal fun syncMobileViewVisibility(view: View) {
+        if (!ActiveHookTheme.showCellularStatusIcon) {
+            runCatching { XposedHelpers.setBooleanField(view, "mForceHidden", true) }
+            view.visibility = View.GONE
+            return
+        }
+        runCatching { XposedHelpers.setBooleanField(view, "mForceHidden", false) }
+        val state = runCatching { XposedHelpers.getObjectField(view, "mState") }.getOrNull()
+        val isWfcCase = runCatching { XposedHelpers.getBooleanField(view, "mIsWfcCase") }.getOrDefault(false)
+        val stateVisible = if (state != null) {
+            runCatching { XposedHelpers.getBooleanField(state, "visible") }.getOrDefault(false)
+        } else {
+            false
+        }
+        val shouldShow = state != null && (stateVisible || isWfcCase)
+        view.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        if (shouldShow) {
+            val visibleState = runCatching { XposedHelpers.getIntField(view, "mVisibleState") }.getOrDefault(0)
+            if (visibleState <= 0) {
+                val mobileGroup = runCatching {
+                    XposedHelpers.getObjectField(view, "mMobileGroup") as? View
+                }.getOrNull()
+                mobileGroup?.visibility = View.VISIBLE
+            }
+            view.requestLayout()
+            view.invalidate()
+        }
+    }
+
+    internal fun refreshCellularVisibility() {
+        val showCellular = ActiveHookTheme.showCellularStatusIcon
+        val policies = synchronized(trackedSignalPolicies) { trackedSignalPolicies.toList() }
+        for (policy in policies) {
+            try {
+                if (showCellular) {
+                    XposedHelpers.setBooleanField(policy, "mHideMobile", false)
+                    val nc = runCatching { XposedHelpers.getObjectField(policy, "mNetworkController") }.getOrNull()
+                    if (nc != null) {
+                        XposedHelpers.callMethod(nc, "removeCallback", policy)
+                        XposedHelpers.callMethod(nc, "addCallback", policy)
+                    }
+                } else {
+                    XposedHelpers.setBooleanField(policy, "mHideMobile", true)
+                    val slotMobile = runCatching {
+                        XposedHelpers.getObjectField(policy, "mSlotMobile") as? String
+                    }.getOrNull()
+                    val iconController = runCatching {
+                        XposedHelpers.getObjectField(policy, "mIconController")
+                    }.getOrNull()
+                    if (slotMobile != null && iconController != null) {
+                        XposedHelpers.callMethod(iconController, "removeAllIconsForSlot", slotMobile)
+                    }
+                    runCatching { XposedHelpers.callMethod(policy, "setNoSims", false, false) }
+                }
+            } catch (t: Throwable) {
+                Log.d(TAG, "Error refreshing StatusBarSignalPolicy cellular state", t)
+            }
+        }
+        val mobileViews = synchronized(trackedMobileViews) { trackedMobileViews.toList() }
+        for (view in mobileViews) {
+            try {
+                syncMobileViewVisibility(view)
+            } catch (t: Throwable) {
+                Log.d(TAG, "Error refreshing StatusBarMobileView visibility", t)
+            }
         }
     }
 

@@ -59,6 +59,7 @@ class MochibunSystemUiHook : IXposedHookLoadPackage {
         const val EXTRA_ACCENT_DEEP = "EXTRA_ACCENT_DEEP"
         const val EXTRA_TRACK = "EXTRA_TRACK"
         const val EXTRA_SCRIM = "EXTRA_SCRIM"
+        const val EXTRA_SHOW_CELLULAR_ICON = "EXTRA_SHOW_CELLULAR_ICON"
 
         // Stage A3 fallback palette colors
         internal const val COLOR_DARK_MODE_DEEP_PLUM = 0xFF4A2E56.toInt()

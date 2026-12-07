@@ -14,6 +14,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import com.android.quickstep.RecentsActivity
 import one.crinklecod.mochibun.core.haptic.HapticManager
+import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_FAVORITES
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_MASCOT
 import one.crinklecod.mochibun.core.keypad.HomeTransitionTracker
 import one.crinklecod.mochibun.core.keypad.petPillTargetIndex
@@ -32,6 +33,7 @@ import one.crinklecod.mochibun.data.model.FavoriteSlotItem
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.HardwareRemapManager
 import one.crinklecod.mochibun.data.repository.J2meGameRepository
+import one.crinklecod.mochibun.ui.components.mannerModeToastText
 import one.crinklecod.mochibun.ui.dialogs.isBackDismissKey
 import one.crinklecod.mochibun.ui.dialogs.isCenterActivateKey
 import one.crinklecod.mochibun.ui.dialogs.isDpadOrActionKey
@@ -350,7 +352,12 @@ internal class LauncherKeyHandler(
                                 SoundEffectManager.play(context, SoundEffect.SELECT)
                                 actions.openLauncherMenu()
                             }
-                            KeyEvent.KEYCODE_STAR,
+                            KeyEvent.KEYCODE_STAR -> {
+                                if (state.drawerOpen || hasFocusedFavoriteOnHome(state)) {
+                                    SoundEffectManager.play(context, SoundEffect.SELECT)
+                                    actions.openContextActionForCurrentFocus()
+                                }
+                            }
                             KeyEvent.KEYCODE_MENU -> {
                                 SoundEffectManager.play(context, SoundEffect.SELECT)
                                 actions.openContextActionForCurrentFocus()
@@ -382,6 +389,10 @@ internal class LauncherKeyHandler(
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                     return handleCenterKey(nativeEvent, state)
+                }
+                KeyEvent.KEYCODE_STAR,
+                KeyEvent.KEYCODE_POUND -> {
+                    return true
                 }
             }
         }
@@ -714,11 +725,17 @@ internal class LauncherKeyHandler(
         when (nativeEvent.keyCode) {
 
             KeyEvent.KEYCODE_STAR -> {
-                if (nativeEvent.repeatCount == 0) {
-                    SoundEffectManager.play(context, SoundEffect.CLICK)
-                    actions.openContextActionForCurrentFocus()
-                } else if (nativeEvent.repeatCount == 1) {
-                    toggleRingerMode(context)
+                if (state.drawerOpen || hasFocusedFavoriteOnHome(state)) {
+                    if (nativeEvent.repeatCount == 0) {
+                        SoundEffectManager.play(context, SoundEffect.CLICK)
+                        actions.openContextActionForCurrentFocus()
+                    }
+                } else {
+                    if (nativeEvent.repeatCount == 0) {
+                        SoundEffectManager.play(context, SoundEffect.CLICK)
+                    } else if (nativeEvent.repeatCount == 1) {
+                        toggleRingerMode(context, state)
+                    }
                 }
                 return true
             }
@@ -1187,36 +1204,52 @@ internal class LauncherKeyHandler(
         }
     }
 
-    private fun toggleRingerMode(context: Context) {
+    private fun toggleRingerMode(context: Context, state: LauncherKeypadState) {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        try {
+        val newMode = try {
             when (audioManager.ringerMode) {
                 AudioManager.RINGER_MODE_NORMAL -> {
                     audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
                     performBoundaryHaptic(context)
-                    Toast.makeText(context, "📳 Vibrate Mode", Toast.LENGTH_SHORT).show()
+                    AudioManager.RINGER_MODE_VIBRATE
                 }
                 AudioManager.RINGER_MODE_VIBRATE -> {
                     audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
-                    Toast.makeText(context, "🔇 Silent Mode", Toast.LENGTH_SHORT).show()
+                    AudioManager.RINGER_MODE_SILENT
                 }
                 else -> {
                     audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
                     performBoundaryHaptic(context)
                     SoundEffectManager.play(context, SoundEffect.SELECT)
-                    Toast.makeText(context, "🔔 Normal Sound Mode", Toast.LENGTH_SHORT).show()
+                    AudioManager.RINGER_MODE_NORMAL
                 }
             }
         } catch (_: SecurityException) {
-            val nextMode = if (audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+            val fallbackMode = if (audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
                 AudioManager.RINGER_MODE_VIBRATE
             } else {
                 AudioManager.RINGER_MODE_NORMAL
             }
-            audioManager.ringerMode = nextMode
+            audioManager.ringerMode = fallbackMode
             performBoundaryHaptic(context)
-            val label = if (nextMode == AudioManager.RINGER_MODE_VIBRATE) "📳 Vibrate Mode" else "🔔 Sound Mode"
-            Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+            fallbackMode
+        }
+
+        if (state.isHomeScreenActive && !state.drawerOpen) {
+            actions.onMannerModeChanged(newMode)
+        } else {
+            Toast.makeText(context, mannerModeToastText(newMode), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun hasFocusedFavoriteOnHome(state: LauncherKeypadState): Boolean {
+        if (!state.isHomeScreenActive || state.drawerOpen || state.homeFocusArea != HOME_FOCUS_FAVORITES) {
+            return false
+        }
+        return if (state.favoriteItems.isNotEmpty()) {
+            state.selectedFavoriteIndex in state.favoriteItems.indices
+        } else {
+            state.favoriteItemCount > 0 && state.selectedFavoriteIndex in 0 until state.favoriteItemCount
         }
     }
 }

@@ -98,6 +98,8 @@ interface LauncherKeypadActions {
     fun closePetPill() {}
     /** Refreshes the pill's auto-close timer when interacting with the pill or returning to Mochibunny. */
     fun onPetPillInteraction() {}
+    /** Shows the keitai Manner Mode toast pill on Home when `*` hold cycles ringer mode. */
+    fun onMannerModeChanged(ringerMode: Int) {}
 }
 
 /** Mochibunny pet pill options, left to right (also keypad 1 / 2 / 3). */
