@@ -1,6 +1,7 @@
 package one.crinklecod.mochibun
 
 import android.app.Application
+import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
 import android.view.KeyEvent
@@ -29,6 +30,7 @@ import one.crinklecod.mochibun.core.keypad.LauncherKeypadActions
 import one.crinklecod.mochibun.core.keypad.LauncherKeypadState
 import one.crinklecod.mochibun.core.keypad.T9InputState
 import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
+import one.crinklecod.mochibun.data.prefs.MannerModeOption
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.BackupRestoreManager
 import one.crinklecod.mochibun.ui.LauncherKeyHandler
@@ -144,6 +146,9 @@ class Version2102FeaturesTest {
 
     @Test
     fun starHoldOnHome_cyclesRingerModeAndTriggersMannerModeCallback() {
+        PreferencesManager.setMannerModeOption(context, MannerModeOption.VIBRATE_AND_SILENT)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        Shadows.shadowOf(nm).setNotificationPolicyAccessGranted(true)
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
 
@@ -209,28 +214,33 @@ class Version2102FeaturesTest {
         assertEquals(1, contextMenuOpens)
         assertTrue(modeCallbacks.isEmpty())
 
-        // Hold (repeatCount == 1) on non-Favorite Home focus cycles Normal -> Vibrate -> Silent -> Normal
+        // Hold (>= 450 ms) on non-Favorite Home focus cycles Normal -> Vibrate -> Silent -> Normal
         val clockHomeState = homeState.copy(homeFocusArea = HOME_FOCUS_CLOCK)
-        assertTrue(
-            handler.handleKeyEvent(
-                ComposeKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)),
-                clockHomeState
-            )
-        )
-        repeat(3) {
+        repeat(3) { cycle ->
+            val downTime = cycle * 1000L
             assertTrue(
                 handler.handleKeyEvent(
-                    ComposeKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 1)),
+                    ComposeKeyEvent(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)),
+                    clockHomeState
+                )
+            )
+            assertTrue(
+                handler.handleKeyEvent(
+                    ComposeKeyEvent(
+                        KeyEvent(downTime, downTime + 450L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 1)
+                    ),
+                    clockHomeState
+                )
+            )
+            assertTrue(
+                handler.handleKeyEvent(
+                    ComposeKeyEvent(
+                        KeyEvent(downTime, downTime + 460L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)
+                    ),
                     clockHomeState
                 )
             )
         }
-        assertTrue(
-            handler.handleKeyEvent(
-                ComposeKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)),
-                clockHomeState
-            )
-        )
         assertEquals(1, contextMenuOpens)
         assertEquals(
             listOf(

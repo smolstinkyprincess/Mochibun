@@ -20,6 +20,7 @@ import one.crinklecod.mochibun.data.prefs.CursorPreferences
 import one.crinklecod.mochibun.data.prefs.HomeMascotSize
 import one.crinklecod.mochibun.data.prefs.HotspotAlignment
 import one.crinklecod.mochibun.data.prefs.LidOpenAction
+import one.crinklecod.mochibun.data.prefs.MannerModeOption
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
 import one.crinklecod.mochibun.pet.PetBackupCodec
@@ -232,6 +233,7 @@ object BackupRestoreManager {
         behaviorObj.put("launcher_sound_volume", PreferencesManager.getLauncherSoundVolume(context))
         behaviorObj.put("keypad_sound_mode", PreferencesManager.getKeypadSoundMode(context))
         behaviorObj.put("media_volume_lock_enabled", PreferencesManager.isMediaVolumeLockEnabled(context))
+        behaviorObj.put("manner_mode_option", PreferencesManager.getMannerModeOption(context).id)
         behaviorObj.put("lid_close_snap_sound_enabled", PreferencesManager.isLidCloseSnapSoundEnabled(context))
         behaviorObj.put("soft_key_nav_enabled", PreferencesManager.isSoftKeyNavEnabled(context))
         behaviorObj.put("system_monitor_enabled", PreferencesManager.isSystemMonitorEnabled(context))
@@ -572,6 +574,12 @@ object BackupRestoreManager {
             val action = value.requiredString("lid_open_action", maxLength = 32)
             require(LidOpenAction.entries.any { it.id == action }) {
                 "Backup field 'lid_open_action' is invalid."
+            }
+        }
+        if (value.has("manner_mode_option")) {
+            val modeId = value.requiredString("manner_mode_option", maxLength = 32)
+            require(MannerModeOption.entries.any { it.id == modeId }) {
+                "Backup field 'manner_mode_option' is invalid."
             }
         }
         if (value.has("lid_led_color")) {
@@ -1094,6 +1102,14 @@ object BackupRestoreManager {
                 if (behaviorObj.has("media_volume_lock_enabled")) {
                     PreferencesManager.setMediaVolumeLockEnabled(context, behaviorObj.optBoolean("media_volume_lock_enabled", PreferencesManager.DEFAULT_MEDIA_VOLUME_LOCK_ENABLED))
                 }
+                if (behaviorObj.has("manner_mode_option")) {
+                    PreferencesManager.setMannerModeOption(
+                        context,
+                        MannerModeOption.fromId(behaviorObj.optString("manner_mode_option", PreferencesManager.DEFAULT_MANNER_MODE_OPTION))
+                    )
+                } else {
+                    PreferencesManager.setMannerModeOption(context, MannerModeOption.VIBRATE_ONLY)
+                }
                 if (behaviorObj.has("lid_close_snap_sound_enabled")) {
                     PreferencesManager.setLidCloseSnapSoundEnabled(context, behaviorObj.optBoolean("lid_close_snap_sound_enabled", PreferencesManager.DEFAULT_LID_CLOSE_SNAP_SOUND))
                 }
@@ -1343,6 +1359,7 @@ object BackupRestoreManager {
 
         PreferencesManager.reload(context)
         HardwareRemapManager.reloadActiveConfig(context)
+        PreferencesManager.syncMannerModeToGlobal(context)
         one.crinklecod.mochibun.ui.theme.SystemUiThemeBridge.broadcastSavedTheme(context)
     }
 }

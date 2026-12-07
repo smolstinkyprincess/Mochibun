@@ -4,10 +4,19 @@ import one.crinklecod.mochibun.service.VirtualCursorService
 import one.crinklecod.mochibun.core.system.ClamshellManager
 import one.crinklecod.mochibun.data.prefs.LidOpenAction
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -65,10 +74,15 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.LidLedAnimationRepository
 import one.crinklecod.mochibun.data.repository.ExternalThemeManager
 import one.crinklecod.mochibun.data.repository.J2meGameRepository
+import one.crinklecod.mochibun.data.repository.MediaSessionTracker
+import one.crinklecod.mochibun.data.repository.NotificationTracker
 import one.crinklecod.mochibun.data.repository.ThemeBundleManager
 import one.crinklecod.mochibun.ui.components.WidgetPage
+import one.crinklecod.mochibun.ui.components.MascotEventCoordinator
 import one.crinklecod.mochibun.ui.components.MascotReaction
 import one.crinklecod.mochibun.ui.components.MascotReactionKind
+import one.crinklecod.mochibun.ui.components.MascotRingerMode
+import one.crinklecod.mochibun.ui.components.MascotSystemEvent
 import one.crinklecod.mochibun.pet.FeedResult
 import one.crinklecod.mochibun.pet.PetManager
 import one.crinklecod.mochibun.ui.dialogs.awaitFocusSafely
@@ -369,6 +383,7 @@ fun MainLauncher(
                 MascotReactionKind.CHAT
             }
         }
+        launcherVm.mascotEventCoordinator.onManualReactionStarted(SystemClock.elapsedRealtime())
         mascotReaction = MascotReaction(id = mascotReaction.id + 1, kind = kind)
     }
 
@@ -394,6 +409,7 @@ fun MainLauncher(
             PetManager.claimDailyCheckIn()
             val earned = PetManager.consumePendingEarnedTreats()
             if (earned > 0) {
+                launcherVm.mascotEventCoordinator.onManualReactionStarted(SystemClock.elapsedRealtime())
                 mascotReaction = MascotReaction(
                     id = mascotReaction.id + 1,
                     kind = MascotReactionKind.TREATS_EARNED,
@@ -539,7 +555,9 @@ fun MainLauncher(
         } catch (_: Exception) {
             false
         }
-        if (!resumed) {
+        if (resumed) {
+            launcherVm.mascotEventCoordinator.suppressOpenAwakeSeq(openAwakeSeq)
+        } else {
             if (action == LidOpenAction.NOTIFICATIONS || action == LidOpenAction.QUICK_MEMO) {
                 drawerOpen = false
                 nav.drawerRailFocused = false
@@ -561,6 +579,25 @@ fun MainLauncher(
             focusRequester.requestFocus()
         }
     }
+
+    MascotSystemEventObserver(
+        coordinator = launcherVm.mascotEventCoordinator,
+        isHomeVisibleProvider = remember(nav) { { nav.isHomeVisible } },
+        isPetPillOpenProvider = remember(nav) { { nav.isPetPillOpen } },
+        isActivityResumed = isActivityResumed,
+        isKeyguardLocked = isKeyguardLocked,
+        hasPendingLidOpenAction = (pendingOpenActionSeq > handledOpenActionSeq) || (handledCloseSeq < lidCloseSeq),
+        lastUserHomePressUptimeMs = lastUserHomePressUptimeMs,
+        openAwakeSeq = openAwakeSeq,
+        onEmitSystemEvent = { event ->
+            mascotReaction = MascotReaction(
+                id = mascotReaction.id + 1,
+                kind = MascotReactionKind.SYSTEM_EVENT,
+                moodOverride = event.mood,
+                slotOverride = event.slot
+            )
+        }
+    )
 
     LaunchedEffect(isHomeScreenActive) {
         if (isHomeScreenActive) {
@@ -1277,4 +1314,206 @@ private fun LauncherDrawerOverlay(
         isModalOpen = anyModalOpen,
         onLetterTap = onDrawerLetterTap
     )
+}
+
+/**
+ * Observes system-level events (battery, ringer mode, media playback, incoming notifications,
+ * and lid/screen wake) in an isolated composable scope so Home only reacts when strictly visible
+ * and idle, without recomposing [MainLauncher] root on background state ticks.
+ */
+@Composable
+private fun MascotSystemEventObserver(
+    coordinator: MascotEventCoordinator,
+    isHomeVisibleProvider: () -> Boolean,
+    isPetPillOpenProvider: () -> Boolean,
+    isActivityResumed: Boolean,
+    isKeyguardLocked: Boolean,
+    hasPendingLidOpenAction: Boolean,
+    lastUserHomePressUptimeMs: Long,
+    openAwakeSeq: Int,
+    onEmitSystemEvent: (MascotSystemEvent) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val currentIsActivityResumed by rememberUpdatedState(isActivityResumed)
+    val currentIsKeyguardLocked by rememberUpdatedState(isKeyguardLocked)
+    val currentOnEmitSystemEvent by rememberUpdatedState(onEmitSystemEvent)
+    val isHomeVisible by remember(isHomeVisibleProvider) {
+        derivedStateOf { isHomeVisibleProvider() }
+    }
+    val isPetPillOpen by remember(isPetPillOpenProvider) {
+        derivedStateOf { isPetPillOpenProvider() }
+    }
+
+    fun isHomeEventReady(): Boolean =
+        isHomeVisibleProvider() &&
+            currentIsActivityResumed &&
+            !currentIsKeyguardLocked &&
+            !ClamshellManager.state.value.isClosed
+
+    DisposableEffect(context, lifecycleOwner, coordinator) {
+        fun extractBatteryReading(intent: Intent?): Pair<Int, Boolean>? {
+            if (intent == null) return null
+            val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            val pct = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else -1
+            val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL ||
+                plugged != 0
+            return pct to isCharging
+        }
+
+        fun toMascotRingerMode(mode: Int): MascotRingerMode = when (mode) {
+            AudioManager.RINGER_MODE_SILENT -> MascotRingerMode.SILENT
+            AudioManager.RINGER_MODE_VIBRATE -> MascotRingerMode.VIBRATE
+            else -> MascotRingerMode.NORMAL
+        }
+
+        fun seedBaselines() {
+            val nowMs = SystemClock.elapsedRealtime()
+            val batteryIntent = try {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            } catch (_: Exception) {
+                null
+            }
+            extractBatteryReading(batteryIntent)?.let { (pct, isCharging) ->
+                coordinator.onBatteryUpdate(
+                    batteryPct = pct,
+                    isCharging = isCharging,
+                    isBaseline = true,
+                    nowMs = nowMs,
+                    isHomeReady = false,
+                    isPetPillOpen = false
+                )
+            }
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (audioManager != null) {
+                coordinator.onRingerModeChanged(
+                    mode = toMascotRingerMode(audioManager.ringerMode),
+                    isBaseline = true,
+                    nowMs = nowMs,
+                    isHomeReady = false,
+                    isPetPillOpen = false
+                )
+            }
+        }
+
+        seedBaselines()
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val nowMs = SystemClock.elapsedRealtime()
+                val homeReady = isHomeEventReady()
+                val pillOpen = isPetPillOpenProvider()
+                when (intent?.action) {
+                    Intent.ACTION_BATTERY_CHANGED -> {
+                        extractBatteryReading(intent)?.let { (pct, isCharging) ->
+                            coordinator.onBatteryUpdate(
+                                batteryPct = pct,
+                                isCharging = isCharging,
+                                isBaseline = false,
+                                nowMs = nowMs,
+                                isHomeReady = homeReady,
+                                isPetPillOpen = pillOpen
+                            )?.let(currentOnEmitSystemEvent)
+                        }
+                    }
+                    AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                        val fallbackMode = (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                            ?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+                        val modeInt = intent.getIntExtra(AudioManager.EXTRA_RINGER_MODE, fallbackMode)
+                        coordinator.onRingerModeChanged(
+                            mode = toMascotRingerMode(modeInt),
+                            isBaseline = false,
+                            nowMs = nowMs,
+                            isHomeReady = homeReady,
+                            isPetPillOpen = pillOpen
+                        )?.let(currentOnEmitSystemEvent)
+                    }
+                }
+            }
+        }
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                seedBaselines()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: Exception) {}
+        }
+    }
+
+    val mediaState by MediaSessionTracker.mediaState.collectAsState()
+    val isMediaPlaying = mediaState.isPlaying
+    var mediaBaselineSeeded by remember { mutableStateOf(false) }
+    LaunchedEffect(isMediaPlaying) {
+        val isBaseline = !mediaBaselineSeeded
+        mediaBaselineSeeded = true
+        coordinator.onMediaPlayingChanged(
+            isPlaying = isMediaPlaying,
+            isBaseline = isBaseline,
+            nowMs = SystemClock.elapsedRealtime(),
+            isHomeReady = isHomeEventReady(),
+            isPetPillOpen = isPetPillOpenProvider()
+        )?.let(currentOnEmitSystemEvent)
+    }
+
+    val incomingNotifSeq by NotificationTracker.incomingNotificationSequence.collectAsState()
+    var notifBaselineSeeded by remember { mutableStateOf(false) }
+    LaunchedEffect(incomingNotifSeq) {
+        val isBaseline = !notifBaselineSeeded
+        notifBaselineSeeded = true
+        coordinator.onIncomingNotificationSequence(
+            sequence = incomingNotifSeq,
+            isBaseline = isBaseline,
+            nowMs = SystemClock.elapsedRealtime(),
+            isHomeReady = isHomeEventReady(),
+            isPetPillOpen = isPetPillOpenProvider()
+        )?.let(currentOnEmitSystemEvent)
+    }
+
+    LaunchedEffect(openAwakeSeq) {
+        val isBaseline = !coordinator.hasSeenOpenAwakeSequence
+        coordinator.onOpenAwakeSequence(
+            openAwakeSeq = openAwakeSeq,
+            awayDurationMs = ClamshellManager.lastAwayDurationMs,
+            wakeElapsedMs = ClamshellManager.lastOpenAwakeElapsedMs,
+            isBaseline = isBaseline
+        )
+    }
+
+    LaunchedEffect(
+        openAwakeSeq,
+        isActivityResumed,
+        isKeyguardLocked,
+        hasPendingLidOpenAction,
+        isHomeVisible,
+        isPetPillOpen
+    ) {
+        val userReturnedViaHome = lastUserHomePressUptimeMs > ClamshellManager.lastOpenAwakeUptimeMs
+        coordinator.onWakeSettled(
+            nowMs = SystemClock.elapsedRealtime(),
+            isActivityResumed = isActivityResumed,
+            isKeyguardLocked = isKeyguardLocked,
+            hasPendingLidOpenAction = hasPendingLidOpenAction,
+            userReturnedViaHome = userReturnedViaHome,
+            isHomeVisible = isHomeVisible && !ClamshellManager.state.value.isClosed,
+            isPetPillOpen = isPetPillOpen
+        )?.let(currentOnEmitSystemEvent)
+    }
 }

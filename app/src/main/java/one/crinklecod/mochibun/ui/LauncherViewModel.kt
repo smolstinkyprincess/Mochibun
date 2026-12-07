@@ -21,6 +21,7 @@ import one.crinklecod.mochibun.data.model.AppDrawerSortMode
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.IconPackManager
 import one.crinklecod.mochibun.data.repository.J2meGameRepository
+import one.crinklecod.mochibun.ui.components.MascotEventCoordinator
 import one.crinklecod.mochibun.ui.screens.firstLetterOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
@@ -62,6 +63,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var initialCloseSeqCaptured: Int? = null
     var handledWakeSeq: Int? = null
     var handledOpenActionSeq: Int = 0
+    val mascotEventCoordinator = MascotEventCoordinator()
 
     // ── Installed & Visible Apps ──────────────────────────────────────────────
     var apps by mutableStateOf<List<LauncherApp>>(emptyList())

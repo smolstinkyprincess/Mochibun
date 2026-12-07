@@ -4,7 +4,6 @@ package one.crinklecod.mochibun.ui
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import android.media.AudioManager
 import android.widget.Toast
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -26,14 +25,16 @@ import one.crinklecod.mochibun.core.keypad.LauncherKeypadState
 import one.crinklecod.mochibun.core.keypad.T9InputState
 import one.crinklecod.mochibun.core.sound.SoundEffect
 import one.crinklecod.mochibun.core.sound.SoundEffectManager
+import one.crinklecod.mochibun.core.system.MannerModeController
 import one.crinklecod.mochibun.core.system.RootShell
 import one.crinklecod.mochibun.core.system.TorchManager
+import one.crinklecod.mochibun.core.util.MochibunSystemActions
 import one.crinklecod.mochibun.data.model.ActionType
 import one.crinklecod.mochibun.data.model.FavoriteSlotItem
+import one.crinklecod.mochibun.data.prefs.MannerModeOption
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.HardwareRemapManager
 import one.crinklecod.mochibun.data.repository.J2meGameRepository
-import one.crinklecod.mochibun.ui.components.mannerModeToastText
 import one.crinklecod.mochibun.ui.dialogs.isBackDismissKey
 import one.crinklecod.mochibun.ui.dialogs.isCenterActivateKey
 import one.crinklecod.mochibun.ui.dialogs.isDpadOrActionKey
@@ -124,6 +125,7 @@ private val T9_LETTERS_NONE = CharArray(0)
 private const val APP_SWITCH_HOLD_MS = 400L
 private const val POUND_HOLD_MS = 400L
 private const val HOME_HOLD_MS = 400L
+private const val STAR_HOLD_MS = MochibunSystemActions.MANNER_MODE_HOLD_DELAY_MS
 
 internal class LauncherKeyHandler(
     private val context: Context,
@@ -149,6 +151,8 @@ internal class LauncherKeyHandler(
     private var poundHoldJob: Job? = null
     private var homeHoldJob: Job? = null
     private var homeLongPressTriggered = false
+    private var starHoldJob: Job? = null
+    private var starHoldTriggered = false
 
     fun handleKeyEvent(
         event: ComposeKeyEvent,
@@ -276,6 +280,9 @@ internal class LauncherKeyHandler(
             homeHoldJob?.cancel()
             homeHoldJob = null
             homeLongPressTriggered = false
+            starHoldJob?.cancel()
+            starHoldJob = null
+            starHoldTriggered = false
             return false
         }
 
@@ -390,7 +397,33 @@ internal class LauncherKeyHandler(
                 KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                     return handleCenterKey(nativeEvent, state)
                 }
-                KeyEvent.KEYCODE_STAR,
+                KeyEvent.KEYCODE_STAR -> {
+                    if (hasFocusedFavoriteOnHome(state)) {
+                        starHoldJob?.cancel()
+                        starHoldJob = null
+                        starHoldTriggered = false
+                        return true
+                    }
+                    if (HardwareRemapManager.isStarCustomRemapped(context)) {
+                        starHoldJob?.cancel()
+                        starHoldJob = null
+                        starHoldTriggered = false
+                        return HardwareRemapManager.onKeyEvent(context, nativeEvent)
+                    }
+                    starHoldJob?.cancel()
+                    starHoldJob = null
+                    if (starHoldTriggered) {
+                        starHoldTriggered = false
+                        return true
+                    }
+                    if (state.drawerOpen &&
+                        PreferencesManager.getMannerModeOption(context) != MannerModeOption.OFF
+                    ) {
+                        SoundEffectManager.play(context, SoundEffect.SELECT)
+                        actions.openContextActionForCurrentFocus()
+                    }
+                    return true
+                }
                 KeyEvent.KEYCODE_POUND -> {
                     return true
                 }
@@ -725,17 +758,49 @@ internal class LauncherKeyHandler(
         when (nativeEvent.keyCode) {
 
             KeyEvent.KEYCODE_STAR -> {
-                if (state.drawerOpen || hasFocusedFavoriteOnHome(state)) {
+                if (hasFocusedFavoriteOnHome(state)) {
+                    starHoldJob?.cancel()
+                    starHoldJob = null
+                    starHoldTriggered = false
                     if (nativeEvent.repeatCount == 0) {
                         SoundEffectManager.play(context, SoundEffect.CLICK)
                         actions.openContextActionForCurrentFocus()
                     }
-                } else {
-                    if (nativeEvent.repeatCount == 0) {
-                        SoundEffectManager.play(context, SoundEffect.CLICK)
-                    } else if (nativeEvent.repeatCount == 1) {
-                        toggleRingerMode(context, state)
+                    return true
+                }
+
+                if (HardwareRemapManager.isStarCustomRemapped(context)) {
+                    starHoldJob?.cancel()
+                    starHoldJob = null
+                    starHoldTriggered = false
+                    return HardwareRemapManager.onKeyEvent(context, nativeEvent)
+                }
+
+                val isHomeNonFavorite = state.isHomeScreenActive && !state.drawerOpen
+                val mannerEnabled =
+                    PreferencesManager.getMannerModeOption(context) != MannerModeOption.OFF
+
+                if (nativeEvent.repeatCount == 0) {
+                    SoundEffectManager.play(context, SoundEffect.CLICK)
+                    starHoldJob?.cancel()
+                    starHoldJob = null
+                    starHoldTriggered = false
+                    if (mannerEnabled) {
+                        starHoldJob = scope.launch {
+                            delay(STAR_HOLD_MS)
+                            starHoldJob = null
+                            fireStarMannerMode(isHomeNonFavorite)
+                        }
+                    } else if (state.drawerOpen) {
+                        actions.openContextActionForCurrentFocus()
                     }
+                } else if (mannerEnabled &&
+                    starHoldJob != null &&
+                    (nativeEvent.isLongPress || nativeEvent.eventTime - nativeEvent.downTime >= STAR_HOLD_MS)
+                ) {
+                    starHoldJob?.cancel()
+                    starHoldJob = null
+                    fireStarMannerMode(isHomeNonFavorite)
                 }
                 return true
             }
@@ -1204,42 +1269,13 @@ internal class LauncherKeyHandler(
         }
     }
 
-    private fun toggleRingerMode(context: Context, state: LauncherKeypadState) {
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val newMode = try {
-            when (audioManager.ringerMode) {
-                AudioManager.RINGER_MODE_NORMAL -> {
-                    audioManager.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                    performBoundaryHaptic(context)
-                    AudioManager.RINGER_MODE_VIBRATE
-                }
-                AudioManager.RINGER_MODE_VIBRATE -> {
-                    audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
-                    AudioManager.RINGER_MODE_SILENT
-                }
-                else -> {
-                    audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                    performBoundaryHaptic(context)
-                    SoundEffectManager.play(context, SoundEffect.SELECT)
-                    AudioManager.RINGER_MODE_NORMAL
-                }
-            }
-        } catch (_: SecurityException) {
-            val fallbackMode = if (audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-                AudioManager.RINGER_MODE_VIBRATE
-            } else {
-                AudioManager.RINGER_MODE_NORMAL
-            }
-            audioManager.ringerMode = fallbackMode
-            performBoundaryHaptic(context)
-            fallbackMode
-        }
-
-        if (state.isHomeScreenActive && !state.drawerOpen) {
-            actions.onMannerModeChanged(newMode)
-        } else {
-            Toast.makeText(context, mannerModeToastText(newMode), Toast.LENGTH_SHORT).show()
-        }
+    private fun fireStarMannerMode(isHomeScreenForPill: Boolean) {
+        if (starHoldTriggered) return
+        starHoldTriggered = true
+        MannerModeController.cycleRingerMode(
+            context = context,
+            onHomePill = if (isHomeScreenForPill) actions::onMannerModeChanged else null
+        )
     }
 
     private fun hasFocusedFavoriteOnHome(state: LauncherKeypadState): Boolean {

@@ -47,6 +47,10 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         const val ACTION_BACK_TRIGGER = MochibunSystemActions.ACTION_BACK_TRIGGER
         const val ACTION_HOME_TRIGGER = MochibunSystemActions.ACTION_HOME_TRIGGER
         const val ACTION_HARDWARE_KEY_TRIGGER = MochibunSystemActions.ACTION_HARDWARE_KEY_TRIGGER
+        private const val ACTION_MANNER_MODE_TRIGGER =
+            MochibunSystemActions.ACTION_MANNER_MODE_TRIGGER
+        private const val MANNER_MODE_HOLD_DELAY_MS =
+            MochibunSystemActions.MANNER_MODE_HOLD_DELAY_MS
         private const val ACTION_CURSOR_MODE_CHANGED = MochibunSystemActions.ACTION_CURSOR_MODE_CHANGED
         private const val ACTION_REQUEST_CURSOR_MODE = MochibunSystemActions.ACTION_REQUEST_CURSOR_MODE
         private const val ACTION_REQUEST_KEY_HOOK_STATUS =
@@ -87,6 +91,11 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         private val screenOffVolumeTracker = VolumeKeyHoldTracker()
         private val dispatchVolumeTracker = VolumeKeyHoldTracker()
         private val interceptKeyOwnershipTracker = InterceptKeyOwnershipTracker()
+        private val starMannerHoldTracker = StarMannerHoldTracker()
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        private var starHoldRunnable: Runnable? = null
 
         @Volatile
         private var appStateReceiverRegistered = false
@@ -127,6 +136,24 @@ class MochibunKeyHook : IXposedHookLoadPackage {
 
         @Volatile
         private var hasSoftKeyNavCheck = false
+
+        @Volatile
+        private var cachedMannerModeOption = 1
+
+        @Volatile
+        private var lastMannerModeCheckElapsed = 0L
+
+        @Volatile
+        private var hasMannerModeCheck = false
+
+        @Volatile
+        private var cachedStarCustomRemapped = false
+
+        @Volatile
+        private var lastStarCustomRemappedCheckElapsed = 0L
+
+        @Volatile
+        private var hasStarCustomRemappedCheck = false
 
         @Volatile
         private var heartbeatRecorded = false
@@ -235,6 +262,9 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         //   or ACTION_UP so KeyCombinationManager.mDownTimes never gets stuck with an un-released key.
         if (isFreshDown) {
             interceptKeyOwnershipTracker.clearForUnownedFreshDown(keyCode, scanCode)
+            if (keyCode == KeyEvent.KEYCODE_STAR) {
+                cancelPendingStarHold()
+            }
             if (keyCode == KeyEvent.KEYCODE_HOME || scanCode == 172 || scanCode == 102) {
                 isHomePressedOnMochibun = false
             }
@@ -265,6 +295,23 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                 if (handleScreenOff && handleMediaVolumeKeyBeforeQueueing(context, event)) {
                     param.result = 0
                     return
+                }
+            }
+
+            // Keitai Manner Mode (`*` hold >= 450ms): swallow post-threshold repeats & matching UP
+            if (keyCode == KeyEvent.KEYCODE_STAR && isHookEnabled()) {
+                if (isDown) {
+                    if (starMannerHoldTracker.isTriggered(downTime)) {
+                        param.result = 0
+                        return
+                    }
+                } else {
+                    val wasTriggered = starMannerHoldTracker.finishPress(downTime)
+                    cancelStarHoldRunnableOnly()
+                    if (wasTriggered) {
+                        param.result = 0
+                        return
+                    }
                 }
             }
             return
@@ -410,6 +457,27 @@ class MochibunKeyHook : IXposedHookLoadPackage {
             // Swallow key so stock ROM apps never launch and F3 long press never crashes
             param.result = 0
             return
+        }
+
+        // 6. System-wide Keitai Manner Mode (`*` hold >= 450 ms outside Mochibun & IME fields).
+        // Short taps pass through un-swallowed; only if the timer fires do we dispatch the trigger
+        // and swallow subsequent repeats + ACTION_UP.
+        if (keyCode == KeyEvent.KEYCODE_STAR &&
+            context != null &&
+            mannerModeOptionGlobal() != 0 &&
+            !isStarCustomRemapped() &&
+            getTopActivity(phoneWindowManager, context)?.packageName != PACKAGE_MOCHIBUN &&
+            !isImeWindowActive(phoneWindowManager)
+        ) {
+            starMannerHoldTracker.startPress(downTime)
+            val runnable = Runnable {
+                starHoldRunnable = null
+                if (starMannerHoldTracker.markTriggeredIfActive(downTime)) {
+                    broadcastMannerModeTrigger(context)
+                }
+            }
+            starHoldRunnable = runnable
+            mainHandler.postDelayed(runnable, MANNER_MODE_HOLD_DELAY_MS)
         }
     }
 
@@ -560,6 +628,54 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         lastCursorToggleKeyCheckElapsed = now
         hasCursorToggleKeyCheck = true
         return cachedCursorToggleKeyCode
+    }
+
+    /** Settings.Global mirror of PreferencesManager.getMannerModeOption, 2 s TTL cached. */
+    private fun mannerModeOptionGlobal(): Int {
+        val now = SystemClock.elapsedRealtime()
+        if (hasMannerModeCheck && now - lastMannerModeCheckElapsed < HOOK_SETTING_CACHE_TTL_MS) {
+            return cachedMannerModeOption
+        }
+        val resolver = systemServerResolver
+        if (resolver != null) {
+            cachedMannerModeOption = try {
+                Settings.Global.getInt(
+                    resolver,
+                    PreferencesManager.GLOBAL_MANNER_MODE_OPTION,
+                    1
+                )
+            } catch (_: Throwable) {
+                1
+            }
+        }
+        lastMannerModeCheckElapsed = now
+        hasMannerModeCheck = true
+        return cachedMannerModeOption
+    }
+
+    /** Settings.Global mirror of HardwareRemapManager.isStarCustomRemapped, 2 s TTL cached. */
+    private fun isStarCustomRemapped(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (hasStarCustomRemappedCheck &&
+            now - lastStarCustomRemappedCheckElapsed < HOOK_SETTING_CACHE_TTL_MS
+        ) {
+            return cachedStarCustomRemapped
+        }
+        val resolver = systemServerResolver
+        if (resolver != null) {
+            cachedStarCustomRemapped = try {
+                Settings.Global.getInt(
+                    resolver,
+                    PreferencesManager.GLOBAL_STAR_CUSTOM_REMAPPED,
+                    0
+                ) == 1
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        lastStarCustomRemappedCheckElapsed = now
+        hasStarCustomRemappedCheck = true
+        return cachedStarCustomRemapped
     }
 
     private fun ensureKeyHookStatusReceiver(context: Context) {
@@ -739,6 +855,16 @@ class MochibunKeyHook : IXposedHookLoadPackage {
      */
     private fun handleInterceptKeyBeforeDispatching(param: XC_MethodHook.MethodHookParam) {
         val event = param.args[1] as? KeyEvent ?: return
+        if (event.keyCode == KeyEvent.KEYCODE_STAR &&
+            event.action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount > 0 &&
+            isHookEnabled() &&
+            starMannerHoldTracker.isTriggered(event.downTime)
+        ) {
+            param.result = -1L
+            return
+        }
+
         val direction = MochibunSystemActions.mediaVolumeDirection(event.keyCode) ?: return
         val originalResult = (param.result as? Number)?.toLong() ?: return
 
@@ -865,6 +991,69 @@ class MochibunKeyHook : IXposedHookLoadPackage {
             putExtra(EXTRA_REPEAT_COUNT, event.repeatCount)
         }
         sendBroadcastSafe(context, intent)
+    }
+
+    private fun broadcastMannerModeTrigger(context: Context) {
+        val intent = Intent(ACTION_MANNER_MODE_TRIGGER).apply {
+            setPackage(PACKAGE_MOCHIBUN)
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        }
+        sendBroadcastSafe(context, intent)
+    }
+
+    private fun cancelStarHoldRunnableOnly() {
+        starHoldRunnable?.let { mainHandler.removeCallbacks(it) }
+        starHoldRunnable = null
+    }
+
+    private fun cancelPendingStarHold() {
+        cancelStarHoldRunnableOnly()
+        starMannerHoldTracker.reset()
+    }
+
+    private fun isImeWindowActive(phoneWindowManager: Any): Boolean {
+        if (isAppInputActive) return true
+        return try {
+            val imeWindow = findInputMethodWindow(phoneWindowManager) ?: return false
+            isWindowVisible(imeWindow)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun findInputMethodWindow(phoneWindowManager: Any): Any? {
+        try {
+            XposedHelpers.getObjectField(phoneWindowManager, "mInputMethodWindow")?.let { return it }
+        } catch (_: Throwable) {}
+        val displayPolicy = try {
+            XposedHelpers.getObjectField(phoneWindowManager, "mDefaultDisplayPolicy")
+        } catch (_: Throwable) { null } ?: return null
+        try {
+            XposedHelpers.getObjectField(displayPolicy, "mInputMethodWindow")?.let { return it }
+        } catch (_: Throwable) {}
+        val displayContent = try {
+            XposedHelpers.getObjectField(displayPolicy, "mDisplayContent")
+        } catch (_: Throwable) { null } ?: return null
+        try {
+            XposedHelpers.callMethod(displayContent, "getInputMethodWindow")?.let { return it }
+        } catch (_: Throwable) {}
+        return try {
+            XposedHelpers.getObjectField(displayContent, "mInputMethodWindow")
+        } catch (_: Throwable) { null }
+    }
+
+    private fun isWindowVisible(windowState: Any): Boolean {
+        for (methodName in arrayOf("isVisibleLw", "isVisible", "isVisibleNow", "isDrawnLw")) {
+            try {
+                val result = XposedHelpers.callMethod(windowState, methodName) as? Boolean
+                if (result != null) return result
+            } catch (_: Throwable) {}
+        }
+        return try {
+            (XposedHelpers.getObjectField(windowState, "mViewVisibility") as? Int) == android.view.View.VISIBLE
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun sendBroadcastSafe(context: Context, intent: Intent) {
@@ -1189,5 +1378,58 @@ internal object MediaVolumeHookPolicy {
         } else {
             Decision.PASS_THROUGH
         }
+    }
+}
+
+/**
+ * Tracks `*` (`KEYCODE_STAR`) long-press timing inside [MochibunKeyHook] so short taps (< 450 ms)
+ * pass straight through to the foreground app, while holds >= 450 ms trigger Keitai Manner Mode
+ * once and swallow the matching `ACTION_UP` and any post-threshold `ACTION_DOWN` repeats.
+ */
+internal class StarMannerHoldTracker {
+    private val lock = Any()
+    private var activeDownTime: Long = NO_DOWN_TIME
+    private var triggered: Boolean = false
+
+    fun startPress(downTime: Long) {
+        synchronized(lock) {
+            activeDownTime = downTime
+            triggered = false
+        }
+    }
+
+    fun markTriggeredIfActive(downTime: Long): Boolean {
+        synchronized(lock) {
+            if (activeDownTime != downTime || triggered) return false
+            triggered = true
+            return true
+        }
+    }
+
+    fun isTriggered(downTime: Long): Boolean {
+        synchronized(lock) {
+            return activeDownTime != NO_DOWN_TIME && activeDownTime == downTime && triggered
+        }
+    }
+
+    fun finishPress(downTime: Long): Boolean {
+        synchronized(lock) {
+            if (activeDownTime != downTime) return false
+            val wasTriggered = triggered
+            activeDownTime = NO_DOWN_TIME
+            triggered = false
+            return wasTriggered
+        }
+    }
+
+    fun reset() {
+        synchronized(lock) {
+            activeDownTime = NO_DOWN_TIME
+            triggered = false
+        }
+    }
+
+    companion object {
+        const val NO_DOWN_TIME = -1L
     }
 }

@@ -75,6 +75,26 @@ enum class QuickMemoDisplayMode(val id: String, val label: String) {
 }
 
 /**
+ * Keitai Manner Mode (`*` key long-press) cycling behavior.
+ */
+enum class MannerModeOption(val id: String, val label: String, val globalValue: Int) {
+    OFF("off", "Off", 0),
+    VIBRATE_ONLY("vibrate_only", "Vibrate", 1),
+    VIBRATE_AND_SILENT("vibrate_and_silent", "Vibrate & Silent", 2);
+
+    companion object {
+        fun fromId(id: String?): MannerModeOption =
+            entries.firstOrNull { it.id == id } ?: VIBRATE_ONLY
+
+        fun fromGlobalValue(value: Int): MannerModeOption =
+            entries.firstOrNull { it.globalValue == value } ?: VIBRATE_ONLY
+    }
+
+    fun next(): MannerModeOption = entries[(ordinal + 1) % entries.size]
+    fun previous(): MannerModeOption = entries[(ordinal - 1 + entries.size) % entries.size]
+}
+
+/**
  * Today's step count from the cumulative-since-boot `TYPE_STEP_COUNTER` sensor.
  *
  * @param day day stamp (`year * 1000 + dayOfYear`) the state belongs to
@@ -201,6 +221,13 @@ object PreferencesManager {
 
     const val KEY_MEDIA_VOLUME_LOCK_ENABLED = "pref_media_volume_lock_enabled"
     const val DEFAULT_MEDIA_VOLUME_LOCK_ENABLED = false
+
+    const val KEY_MANNER_MODE_OPTION = "pref_manner_mode_option"
+    val DEFAULT_MANNER_MODE_OPTION = MannerModeOption.VIBRATE_ONLY.id
+    /** Settings.Global mirror of [KEY_MANNER_MODE_OPTION] (0=OFF, 1=VIBRATE_ONLY, 2=VIBRATE_AND_SILENT). */
+    const val GLOBAL_MANNER_MODE_OPTION = "mochibun_manner_mode_option"
+    /** Settings.Global mirror of whether KEYCODE_STAR has a custom HardwareRemapManager action (0/1). */
+    const val GLOBAL_STAR_CUSTOM_REMAPPED = "mochibun_star_custom_remapped"
 
     const val KEY_THEME_FONT_FAMILY = "pref_theme_font_family"
     const val DEFAULT_THEME_FONT_FAMILY = "default"
@@ -380,6 +407,9 @@ object PreferencesManager {
 
     val isMediaVolumeLockEnabled: StateFlow<Boolean>
         get() = SoundPrefs.isMediaVolumeLockEnabled
+
+    val mannerModeOption: StateFlow<MannerModeOption>
+        get() = SoundPrefs.mannerModeOption
 
     val systemMonitorInterval: StateFlow<Int>
         get() = AppearancePrefs.systemMonitorInterval
@@ -735,6 +765,20 @@ object PreferencesManager {
 
     fun setMediaVolumeLockEnabled(context: Context, enabled: Boolean) =
         SoundPrefs.setMediaVolumeLockEnabled(context, enabled)
+
+    fun getMannerModeOption(context: Context? = null): MannerModeOption =
+        SoundPrefs.getMannerModeOption(context)
+
+    fun setMannerModeOption(context: Context, option: MannerModeOption) =
+        SoundPrefs.setMannerModeOption(context, option)
+
+    /** Mirrors [KEY_MANNER_MODE_OPTION] into Settings.Global for MochibunKeyHook. */
+    fun syncMannerModeToGlobal(context: Context) =
+        SoundPrefs.syncMannerModeToGlobal(context)
+
+    /** Mirrors whether `KEYCODE_STAR` has a custom remap into Settings.Global for MochibunKeyHook. */
+    fun syncStarCustomRemappedToGlobal(context: Context, remapped: Boolean) =
+        mirrorIntToGlobal(context, GLOBAL_STAR_CUSTOM_REMAPPED, if (remapped) 1 else 0, 0)
 
     fun getThemeFontFamily(context: Context? = null): String =
         AppearancePrefs.getThemeFontFamily(context)

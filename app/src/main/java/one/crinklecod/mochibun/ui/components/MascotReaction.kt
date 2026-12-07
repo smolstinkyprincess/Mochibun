@@ -1,6 +1,7 @@
 package one.crinklecod.mochibun.ui.components
 
 import androidx.compose.runtime.Immutable
+import one.crinklecod.mochibun.pet.PetMood
 
 /**
  * Mochibunny animation slots. [defaultRow] is the row in the built-in atlas (and in auto-inferred
@@ -24,6 +25,8 @@ enum class MascotReactionKind(val slot: MascotAnimSlot) {
     PETTED(MascotAnimSlot.PET),
     /** Returned to Home after earning treats (charging / clearing notifs / daily check-in). */
     TREATS_EARNED(MascotAnimSlot.HAPPY),
+    /** Automatic system event reaction using an explicit [PetMood] pool and [MascotAnimSlot]. */
+    SYSTEM_EVENT(MascotAnimSlot.TALK),
 }
 
 /**
@@ -35,4 +38,6 @@ data class MascotReaction(
     val id: Int = 0,
     val kind: MascotReactionKind = MascotReactionKind.CHAT,
     val earnedCount: Int = 0,
+    val moodOverride: PetMood? = null,
+    val slotOverride: MascotAnimSlot? = null,
 )

@@ -147,6 +147,23 @@ object HardwareRemapManager {
             rebuilt[KeyEvent.KEYCODE_APP_SWITCH] = appSwitchConfig
         }
         activeMappings = rebuilt
+        PreferencesManager.syncStarCustomRemappedToGlobal(
+            context,
+            rebuilt[KeyEvent.KEYCODE_STAR]?.hasAnyAction() == true
+        )
+    }
+
+    /**
+     * True when `KEYCODE_STAR` (`*`) has any custom single-, double-, or long-press action
+     * configured in [HardwareRemapManager]. Custom remaps take precedence over Keitai Manner Mode.
+     */
+    fun isStarCustomRemapped(context: Context): Boolean {
+        if (getButtonActionConfig(context, PhysicalKey.STAR).hasAnyAction()) return true
+        val prefs = getPrefs(context)
+        val suffix = "kc_${KeyEvent.KEYCODE_STAR}"
+        return ActionType.deserialize(prefs.getString("action_single_$suffix", null)) !is ActionType.None ||
+            ActionType.deserialize(prefs.getString("action_double_$suffix", null)) !is ActionType.None ||
+            ActionType.deserialize(prefs.getString("action_long_$suffix", null)) !is ActionType.None
     }
 
     /**

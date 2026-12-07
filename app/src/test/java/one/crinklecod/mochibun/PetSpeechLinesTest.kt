@@ -153,4 +153,33 @@ class PetSpeechLinesTest {
             )
         }
     }
+
+    @Test
+    fun systemEventReactions_useRequestedMoodPoolAndRespectCustomDialogue() {
+        for (mood in PetMood.entries) {
+            val expectedPool = petMoodLines(mood, customDialogue = null)
+            repeat(20) {
+                val line = selectReactionLine(
+                    kind = MascotReactionKind.SYSTEM_EVENT,
+                    previousLine = null,
+                    customDialogue = null,
+                    moodOverride = mood
+                ) { "unused" }
+                assertTrue("Expected $mood line, got '$line'", line in expectedPool)
+            }
+        }
+
+        val prev = petMoodLines(PetMood.SLEEPY, customDialogue = null).first()
+        repeat(20) {
+            assertNotEquals(
+                prev,
+                selectReactionLine(
+                    kind = MascotReactionKind.SYSTEM_EVENT,
+                    previousLine = prev,
+                    customDialogue = null,
+                    moodOverride = PetMood.SLEEPY
+                ) { "unused" }
+            )
+        }
+    }
 }

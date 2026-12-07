@@ -395,6 +395,7 @@ fun selectReactionLine(
     hasStepSensor: Boolean = true,
     earnedCount: Int = 1,
     customDialogue: BundleMascotDialogue? = CustomMascotManager.activeDialogue(),
+    moodOverride: PetMood? = null,
     chatLine: () -> String
 ): String = when (kind) {
     MascotReactionKind.CHAT -> chatLine()
@@ -409,6 +410,10 @@ fun selectReactionLine(
     )
     MascotReactionKind.PETTED -> pickLineAvoiding(PET_PETTED_LINES, previousLine)
     MascotReactionKind.TREATS_EARNED -> if (earnedCount <= 1) "+1 🍡 treat earned! ♡" else "+$earnedCount 🍡 treats earned! ♡"
+    MascotReactionKind.SYSTEM_EVENT -> pickLineAvoiding(
+        petMoodLines(moodOverride ?: PetMood.CONTENT, customDialogue),
+        previousLine
+    )
 }
 
 fun petMoodLines(
@@ -510,7 +515,7 @@ fun selectSpeechBubbleDialogue(
 }
 
 /** How long a speech bubble line stays up. */
-private const val SPEECH_BUBBLE_MS = 3_500L
+internal const val SPEECH_BUBBLE_MS = 3_500L
 
 /**
  * Kawaii keitai-inspired speech bubble with ultra-rounded pill and subtle downward pointer tail.
@@ -646,14 +651,14 @@ fun MochibunnyWithSpeechBubble(
         }
     }
 
-    fun speak(line: String, slot: MascotAnimSlot) {
+    fun speak(line: String, slot: MascotAnimSlot, playSound: Boolean = true) {
         dismissJob?.cancel()
         currentDialogue = line
         lastSpokenLine = line
         activeSlot = slot
         reactionStartTick = frameTick()
         popAnimKey++
-        SoundEffectManager.play(context, SoundEffect.SELECT)
+        if (playSound) SoundEffectManager.play(context, SoundEffect.SELECT)
         dismissJob = coroutineScope.launch {
             // The reaction (and her hop) ends after 2 loops; the line stays up longer to read
             delay(MascotAtlasMath.REACTION_MS)
@@ -686,9 +691,14 @@ fun MochibunnyWithSpeechBubble(
                 hasStepSensor = hasStepSensor,
                 earnedCount = reaction.earnedCount,
                 customDialogue = customDialogue,
+                moodOverride = reaction.moodOverride,
                 chatLine = chatLine
             )
-            speak(line, reaction.kind.slot)
+            speak(
+                line = line,
+                slot = reaction.slotOverride ?: reaction.kind.slot,
+                playSound = reaction.kind != MascotReactionKind.SYSTEM_EVENT
+            )
         }
     }
 

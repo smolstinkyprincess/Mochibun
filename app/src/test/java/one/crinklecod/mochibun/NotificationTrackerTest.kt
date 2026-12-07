@@ -128,4 +128,14 @@ class NotificationTrackerTest {
         assertFalse(item("k", postTime = 0).copy(isIncomingCall = false).isIncomingCall)
         assertTrue(item("call", postTime = 0, incomingCall = true).isIncomingCall)
     }
+
+    @Test
+    fun listState_containsKeyReflectsUpsertAndRemove() {
+        val state = NotificationListState()
+        assertFalse(state.containsKey("k1"))
+        state.upsert(item("k1", postTime = 1))
+        assertTrue(state.containsKey("k1"))
+        state.remove("k1")
+        assertFalse(state.containsKey("k1"))
+    }
 }

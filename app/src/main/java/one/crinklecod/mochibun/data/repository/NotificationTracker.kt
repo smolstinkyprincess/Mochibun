@@ -47,6 +47,10 @@ object NotificationTracker {
     private val _isServiceConnected = MutableStateFlow(false)
     val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
 
+    /** Increments whenever a brand-new non-ongoing notification arrives via [onNotificationPosted]. */
+    private val _incomingNotificationSequence = MutableStateFlow(0L)
+    val incomingNotificationSequence: StateFlow<Long> = _incomingNotificationSequence.asStateFlow()
+
     private var activeServiceRef: WeakReference<MochibunNotificationListenerService>? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -89,9 +93,17 @@ object NotificationTracker {
     private fun apply(state: NotificationListState, update: Update) {
         when (update) {
             is Update.Posted -> {
+                val isNewNonOngoing = !update.sbn.isOngoing && !state.containsKey(update.sbn.key)
                 val item = parseNotification(update.context, update.sbn)
                 // A repost can turn a shown notification into filtered noise (e.g. it went ongoing)
-                if (item != null) state.upsert(item) else state.remove(update.sbn.key)
+                if (item != null) {
+                    state.upsert(item)
+                    if (isNewNonOngoing) {
+                        _incomingNotificationSequence.value++
+                    }
+                } else {
+                    state.remove(update.sbn.key)
+                }
                 update.rankedKeys?.let(state::setRanking)
             }
             is Update.Removed -> {
@@ -283,6 +295,8 @@ internal class NotificationListState {
     fun upsert(item: MochibunNotificationItem) {
         items[item.key] = item
     }
+
+    fun containsKey(key: String): Boolean = items.containsKey(key)
 
     fun remove(key: String) {
         items.remove(key)

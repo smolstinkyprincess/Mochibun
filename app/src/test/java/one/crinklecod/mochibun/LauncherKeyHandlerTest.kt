@@ -1,12 +1,15 @@
 package one.crinklecod.mochibun
 
+import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
 import android.view.KeyEvent
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import java.util.concurrent.TimeUnit
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_CLOCK
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_DRAWER_HANDLE
 import one.crinklecod.mochibun.core.keypad.HOME_FOCUS_FAVORITES
@@ -21,8 +24,16 @@ import one.crinklecod.mochibun.core.keypad.PET_PILL_FEED
 import one.crinklecod.mochibun.core.keypad.PET_PILL_PET
 import one.crinklecod.mochibun.core.keypad.T9InputState
 import one.crinklecod.mochibun.core.keypad.petPillTargetIndex
+import one.crinklecod.mochibun.data.model.ActionType
+import one.crinklecod.mochibun.data.model.ButtonActionConfig
+import one.crinklecod.mochibun.data.model.LauncherApp
+import one.crinklecod.mochibun.data.model.PhysicalKey
+import one.crinklecod.mochibun.data.prefs.MannerModeOption
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
+import one.crinklecod.mochibun.data.repository.HardwareRemapManager
 import one.crinklecod.mochibun.ui.LauncherKeyHandler
+import one.crinklecod.mochibun.ui.components.mannerModeToastText
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,7 +43,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowToast
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
 /** Records the pet pill and Home navigation calls the key handler makes. */
@@ -81,7 +95,13 @@ class LauncherKeyHandlerTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
+        PreferencesManager.init(context)
         PreferencesManager.setDpadWrapAround(context, false)
+        PreferencesManager.setMannerModeOption(context, MannerModeOption.VIBRATE_ONLY)
+        HardwareRemapManager.saveButtonActionConfig(context, PhysicalKey.STAR, ButtonActionConfig())
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        Shadows.shadowOf(nm).setNotificationPolicyAccessGranted(false)
+        ShadowToast.reset()
         actions = RecordingActions()
         handler = LauncherKeyHandler(
             context = context,
@@ -96,6 +116,12 @@ class LauncherKeyHandlerTest {
             t9State = T9InputState(),
             actions = actions
         )
+    }
+
+    @After
+    fun tearDown() {
+        HardwareRemapManager.saveButtonActionConfig(context, PhysicalKey.STAR, ButtonActionConfig())
+        PreferencesManager.setMannerModeOption(context, MannerModeOption.VIBRATE_ONLY)
     }
 
     private fun state(
@@ -123,8 +149,15 @@ class LauncherKeyHandlerTest {
         petPillSelectedIndex = selected
     )
 
-    private fun send(keyCode: Int, action: Int, state: LauncherKeypadState, repeat: Int = 0): Boolean =
-        handler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 0L, action, keyCode, repeat)), state)
+    private fun send(
+        keyCode: Int,
+        action: Int,
+        state: LauncherKeypadState,
+        repeat: Int = 0,
+        downTime: Long = 0L,
+        eventTime: Long = 0L
+    ): Boolean =
+        handler.handleKeyEvent(ComposeKeyEvent(KeyEvent(downTime, eventTime, action, keyCode, repeat)), state)
 
     private fun press(keyCode: Int, state: LauncherKeypadState): Pair<Boolean, Boolean> =
         send(keyCode, KeyEvent.ACTION_DOWN, state) to send(keyCode, KeyEvent.ACTION_UP, state)
@@ -338,23 +371,26 @@ class LauncherKeyHandlerTest {
 
     @Test
     fun starHoldOnNonFavoriteHomeFocus_cyclesMannerModeWithoutSettingsHubOrUnhandledRelease() {
+        PreferencesManager.setMannerModeOption(context, MannerModeOption.VIBRATE_AND_SILENT)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        Shadows.shadowOf(nm).setNotificationPolicyAccessGranted(true)
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
 
         val mascotState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_MASCOT, favoriteItemCount = 3)
         assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 0))
-        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 1))
-        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, mascotState))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 1, eventTime = 450L))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, mascotState, eventTime = 460L))
 
         val headerState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_HEADER, favoriteItemCount = 3)
         assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, headerState, repeat = 0))
-        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, headerState, repeat = 1))
-        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, headerState))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, headerState, repeat = 1, eventTime = 450L))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, headerState, eventTime = 460L))
 
         val clockState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_CLOCK, favoriteItemCount = 3)
         assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, clockState, repeat = 0))
-        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, clockState, repeat = 1))
-        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, clockState))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, clockState, repeat = 1, eventTime = 450L))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, clockState, eventTime = 460L))
 
         assertEquals(0, actions.contextActions)
         assertEquals(0, actions.launcherMenuOpens)
@@ -368,5 +404,125 @@ class LauncherKeyHandlerTest {
             actions.mannerModeChanges
         )
         assertEquals(AudioManager.RINGER_MODE_NORMAL, audioManager.ringerMode)
+    }
+
+    @Test
+    fun starHold450msTimer_cyclesDefaultVibrateOnlyOnHome_andShortTapCancelsTimer() {
+        val timerHandler = LauncherKeyHandler(
+            context = context,
+            scope = CoroutineScope(Dispatchers.Main + Job()),
+            pagerState = PagerState(currentPage = 1) { 3 },
+            listState = LazyListState(),
+            homeTracker = HomeTransitionTracker().apply {
+                wasActive = true
+                settledTimestamp = -1_000L
+            },
+            t9State = T9InputState(),
+            actions = actions
+        )
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+
+        val mascotState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_MASCOT, favoriteItemCount = 3)
+
+        // Short release at 200 ms cancels pending timer
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)), mascotState))
+        ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS)
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 200L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)), mascotState))
+        ShadowLooper.idleMainLooper(400, TimeUnit.MILLISECONDS)
+        assertEquals(AudioManager.RINGER_MODE_NORMAL, audioManager.ringerMode)
+        assertTrue(actions.mannerModeChanges.isEmpty())
+
+        // Hold past 450 ms triggers Vibrate, then another 450 ms hold returns to Normal
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)), mascotState))
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 460L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)), mascotState))
+
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(1000L, 1000L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)), mascotState))
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(1000L, 1460L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)), mascotState))
+
+        assertEquals(
+            listOf(AudioManager.RINGER_MODE_VIBRATE, AudioManager.RINGER_MODE_NORMAL),
+            actions.mannerModeChanges
+        )
+        assertEquals(0, actions.contextActions)
+    }
+
+    @Test
+    fun starInDrawer_shortTapOpensContextAction_holdCyclesMannerMode_inputActivePassesThrough() {
+        val timerHandler = LauncherKeyHandler(
+            context = context,
+            scope = CoroutineScope(Dispatchers.Main + Job()),
+            pagerState = PagerState(currentPage = 1) { 3 },
+            listState = LazyListState(),
+            homeTracker = HomeTransitionTracker().apply {
+                wasActive = true
+                settledTimestamp = -1_000L
+            },
+            t9State = T9InputState(),
+            actions = actions
+        )
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+
+        val drawerState = state(pillOpen = false).copy(
+            drawerOpen = true,
+            isHomeScreenActive = false,
+            visibleApps = listOf(LauncherApp(name = "Phone")),
+            selectedDrawerIndex = 0
+        )
+
+        // Short tap opens App Options on release without changing ringer mode
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)), drawerState))
+        assertEquals(0, actions.contextActions)
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(0L, 120L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)), drawerState))
+        assertEquals(1, actions.contextActions)
+        assertEquals(AudioManager.RINGER_MODE_NORMAL, audioManager.ringerMode)
+
+        // 450 ms hold cycles Manner Mode (via Toast, not Home pill) and swallows UP without opening App Options
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(500L, 500L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)), drawerState))
+        ShadowLooper.idleMainLooper(450, TimeUnit.MILLISECONDS)
+        assertTrue(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(500L, 960L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)), drawerState))
+        assertEquals(AudioManager.RINGER_MODE_VIBRATE, audioManager.ringerMode)
+        assertTrue(actions.mannerModeChanges.isEmpty())
+        val expectedToast = mannerModeToastText(AudioManager.RINGER_MODE_VIBRATE)
+        assertEquals(expectedToast, ShadowToast.getTextOfLatestToast())
+        assertEquals(1, actions.contextActions)
+
+        // Typing in Drawer search passes `*` straight through to IME
+        val drawerTyping = drawerState.copy(isInputActive = true)
+        assertFalse(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(1000L, 1000L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 0)), drawerTyping))
+        assertFalse(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(1000L, 1500L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_STAR, 1)), drawerTyping))
+        assertFalse(timerHandler.handleKeyEvent(ComposeKeyEvent(KeyEvent(1000L, 1510L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_STAR, 0)), drawerTyping))
+        assertEquals(AudioManager.RINGER_MODE_VIBRATE, audioManager.ringerMode)
+    }
+
+    @Test
+    fun starCustomRemap_takesPrecedenceOverMannerMode_andOffDisablesMannerMode() {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        val mascotState = state(pillOpen = false, homeFocusArea = HOME_FOCUS_MASCOT, favoriteItemCount = 3)
+
+        // Custom remap on STAR takes precedence
+        HardwareRemapManager.saveButtonActionConfig(
+            context,
+            PhysicalKey.STAR,
+            ButtonActionConfig(singlePressAction = ActionType.GlobalBack)
+        )
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 0))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 1, eventTime = 450L))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, mascotState, eventTime = 460L))
+        assertEquals(AudioManager.RINGER_MODE_NORMAL, audioManager.ringerMode)
+        assertTrue(actions.mannerModeChanges.isEmpty())
+
+        // Clear remap, set Manner Mode to OFF
+        HardwareRemapManager.saveButtonActionConfig(context, PhysicalKey.STAR, ButtonActionConfig())
+        PreferencesManager.setMannerModeOption(context, MannerModeOption.OFF)
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 0))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_DOWN, mascotState, repeat = 1, eventTime = 450L))
+        assertTrue(send(KeyEvent.KEYCODE_STAR, KeyEvent.ACTION_UP, mascotState, eventTime = 460L))
+        assertEquals(AudioManager.RINGER_MODE_NORMAL, audioManager.ringerMode)
+        assertTrue(actions.mannerModeChanges.isEmpty())
     }
 }

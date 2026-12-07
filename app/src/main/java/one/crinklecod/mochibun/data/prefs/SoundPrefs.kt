@@ -8,11 +8,14 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_KEYPAD_SOUN
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_LAUNCHER_AUDIO_STREAM
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_LAUNCHER_SOUND_VOLUME
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_LID_CLOSE_SNAP_SOUND
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_MANNER_MODE_OPTION
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_MEDIA_VOLUME_LOCK_ENABLED
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.GLOBAL_MANNER_MODE_OPTION
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_KEYPAD_SOUND_MODE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_LAUNCHER_AUDIO_STREAM
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_LAUNCHER_SOUND_VOLUME
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_LID_CLOSE_SNAP_SOUND
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_MANNER_MODE_OPTION
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_MEDIA_VOLUME_LOCK_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.getPrefs
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.initialized
@@ -43,6 +46,9 @@ internal object SoundPrefs {
     private val _isMediaVolumeLockEnabled = MutableStateFlow(DEFAULT_MEDIA_VOLUME_LOCK_ENABLED)
     val isMediaVolumeLockEnabled: StateFlow<Boolean> = _isMediaVolumeLockEnabled.asStateFlow()
 
+    private val _mannerModeOption = MutableStateFlow(MannerModeOption.VIBRATE_ONLY)
+    val mannerModeOption: StateFlow<MannerModeOption> = _mannerModeOption.asStateFlow()
+
     fun reload(prefs: SharedPreferences) {
         _isLidCloseSnapSoundEnabled.value = prefs.getBoolean(
             KEY_LID_CLOSE_SNAP_SOUND,
@@ -63,6 +69,9 @@ internal object SoundPrefs {
         _isMediaVolumeLockEnabled.value = prefs.getBoolean(
             KEY_MEDIA_VOLUME_LOCK_ENABLED,
             DEFAULT_MEDIA_VOLUME_LOCK_ENABLED
+        )
+        _mannerModeOption.value = MannerModeOption.fromId(
+            prefs.getString(KEY_MANNER_MODE_OPTION, DEFAULT_MANNER_MODE_OPTION)
         )
     }
 
@@ -141,5 +150,32 @@ internal object SoundPrefs {
         getPrefs(context).edit().putBoolean(KEY_MEDIA_VOLUME_LOCK_ENABLED, enabled).apply()
         _isMediaVolumeLockEnabled.value = enabled
         MediaVolumeLockSync.push(context, enabled)
+    }
+
+    fun getMannerModeOption(context: Context? = null): MannerModeOption {
+        return if (initialized) {
+            _mannerModeOption.value
+        } else if (context != null) {
+            MannerModeOption.fromId(
+                getPrefs(context).getString(KEY_MANNER_MODE_OPTION, DEFAULT_MANNER_MODE_OPTION)
+            )
+        } else {
+            _mannerModeOption.value
+        }
+    }
+
+    fun setMannerModeOption(context: Context, option: MannerModeOption) {
+        getPrefs(context).edit().putString(KEY_MANNER_MODE_OPTION, option.id).apply()
+        _mannerModeOption.value = option
+        syncMannerModeToGlobal(context)
+    }
+
+    fun syncMannerModeToGlobal(context: Context) {
+        PreferencesManager.mirrorIntToGlobal(
+            context,
+            GLOBAL_MANNER_MODE_OPTION,
+            getMannerModeOption(context).globalValue,
+            MannerModeOption.VIBRATE_ONLY.globalValue
+        )
     }
 }

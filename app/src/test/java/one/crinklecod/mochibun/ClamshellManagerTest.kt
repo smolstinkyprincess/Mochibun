@@ -210,4 +210,26 @@ class ClamshellManagerTest {
         assertEquals(false, ClamshellManager.hingeAngleToClosed(30f))
         assertEquals(false, ClamshellManager.hingeAngleToClosed(180f))
     }
+
+    @Test
+    fun tracksElapsedAwayDurationAcrossSleepAndLidClose() {
+        var fakeElapsed = 10_000L
+        var fakeUptime = 10_000L
+        ClamshellManager.elapsedRealtimeProvider = { fakeElapsed }
+        ClamshellManager.uptimeMillisProvider = { fakeUptime }
+
+        ClamshellManager.onDisplayPowerChanged(awake = false)
+        fakeElapsed += 60_000L
+        ClamshellManager.onHallChanged(closed = true)
+        // Elapsed continues through deep sleep even if uptime stops
+        fakeElapsed += 90_000L
+        fakeUptime += 5_000L
+
+        ClamshellManager.onHallChanged(closed = false)
+        ClamshellManager.onDisplayPowerChanged(awake = true)
+
+        assertEquals(150_000L, ClamshellManager.lastAwayDurationMs)
+        assertEquals(160_000L, ClamshellManager.lastOpenAwakeElapsedMs)
+        assertEquals(15_000L, ClamshellManager.lastOpenAwakeUptimeMs)
+    }
 }

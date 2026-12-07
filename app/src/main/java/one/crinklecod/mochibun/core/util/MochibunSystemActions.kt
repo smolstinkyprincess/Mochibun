@@ -28,6 +28,11 @@ object MochibunSystemActions {
     // CURSOR_MODE_SYNC_PERMISSION). Only sent while `*` is the cursor toggle key.
     const val ACTION_INPUT_ACTIVE_CHANGED = "one.crinklecod.mochibun.ACTION_INPUT_ACTIVE_CHANGED"
 
+    // system_server -> app: `*` key long-press triggered Keitai Manner Mode outside Mochibun Home
+    const val ACTION_MANNER_MODE_TRIGGER = "one.crinklecod.mochibun.ACTION_MANNER_MODE_TRIGGER"
+
+    const val MANNER_MODE_HOLD_DELAY_MS = 450L
+
     const val SYSTEM_SERVER_BROADCAST_PERMISSION = "android.permission.INTERNAL_SYSTEM_WINDOW"
     const val CURSOR_MODE_SYNC_PERMISSION = "one.crinklecod.mochibun.permission.CURSOR_MODE_SYNC"
 

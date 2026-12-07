@@ -34,6 +34,7 @@ internal val SOUND_FEEDBACK_ROW_IDS = listOf(
     "audio_stream",
     "sound_volume",
     "media_volume_lock",
+    "manner_mode",
     "sound_profile",
     "lid_snap_sound"
 )
@@ -55,6 +56,7 @@ internal fun SoundFeedbackSettingsScreen(
     val soundVolume by PreferencesManager.launcherSoundVolume.collectAsState()
     val keypadSoundMode by PreferencesManager.keypadSoundMode.collectAsState()
     val mediaVolumeLock by PreferencesManager.isMediaVolumeLockEnabled.collectAsState()
+    val mannerModeOption by PreferencesManager.mannerModeOption.collectAsState()
     val lidSnapSound by PreferencesManager.isLidCloseSnapSoundEnabled.collectAsState()
     // Non-null while a .mochibundle sound pack is installed (refreshed off-thread by preloadAllThemes)
     val bundleSoundPackName by SoundEffectManager.bundleSoundPackName.collectAsState()
@@ -96,6 +98,12 @@ internal fun SoundFeedbackSettingsScreen(
         PreferencesManager.setMediaVolumeLockEnabled(context, enabled)
     }
 
+    fun stepMannerMode(direction: Int) {
+        val current = PreferencesManager.getMannerModeOption(context)
+        val next = if (direction >= 0) current.next() else current.previous()
+        PreferencesManager.setMannerModeOption(context, next)
+    }
+
     fun setLidSnapSound(enabled: Boolean) {
         PreferencesManager.setLidCloseSnapSoundEnabled(context, enabled)
         if (enabled) SoundEffectManager.playSnap(context)
@@ -108,10 +116,11 @@ internal fun SoundFeedbackSettingsScreen(
                 context,
                 (soundVolume + direction * 10).coerceIn(0, 100)
             )
-            3 -> changeSoundProfile(direction)
+            3 -> stepMannerMode(direction)
+            4 -> changeSoundProfile(direction)
             else -> return false
         }
-        if (index != 3) SoundEffectManager.play(context, SoundEffect.NAV)
+        if (index != 4) SoundEffectManager.play(context, SoundEffect.NAV)
         return true
     }
 
@@ -123,12 +132,13 @@ internal fun SoundFeedbackSettingsScreen(
                 if (soundVolume >= 100) 0 else soundVolume + 10
             )
             2 -> setMediaVolumeLock(!mediaVolumeLock)
-            3 -> changeSoundProfile(1)
-            4 -> setLidSnapSound(!lidSnapSound)
+            3 -> stepMannerMode(1)
+            4 -> changeSoundProfile(1)
+            5 -> setLidSnapSound(!lidSnapSound)
         }
     }
 
-    ScrollToFocusedItem(listState) { if (focusedIndex <= 2) 0 else 1 }
+    ScrollToFocusedItem(listState) { if (focusedIndex <= 3) 0 else 1 }
 
     requestFocusSafely(focusRequester)
     SettingsScaffold(
@@ -156,7 +166,7 @@ internal fun SoundFeedbackSettingsScreen(
                     } else if (event.type == KeyEventType.KeyUp && sawCenterDown) {
                         sawCenterDown = false
                         activate(focusedIndex)
-                        if (focusedIndex != 3) SoundEffectManager.play(context, SoundEffect.SELECT)
+                        if (focusedIndex != 4) SoundEffectManager.play(context, SoundEffect.SELECT)
                     }
                     return@onPreviewKeyEvent true
                 }
@@ -223,6 +233,16 @@ internal fun SoundFeedbackSettingsScreen(
                         jumpNumber = 3,
                         onCheckedChange = { setMediaVolumeLock(it) }
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SettingsStepperRow(
+                        title = "Manner Mode (* Hold)",
+                        subtitle = "Long-press * anywhere (outside typing) to switch ringer mode",
+                        valueDisplay = mannerModeOption.label,
+                        isFocused = focusedIndex == 3,
+                        jumpNumber = 4,
+                        onDecrement = { adjustSetting(3, -1) },
+                        onIncrement = { adjustSetting(3, 1) }
+                    )
                 }
             }
             item(contentType = "sound_effects_card") {
@@ -231,8 +251,8 @@ internal fun SoundFeedbackSettingsScreen(
                         title = "Sound Profile",
                         subtitle = "Pick a cute keypad sound theme (plays a preview ♪)",
                         valueDisplay = SoundEffectManager.themeName(keypadSoundMode, bundleSoundPackName),
-                        isFocused = focusedIndex == 3,
-                        jumpNumber = 4,
+                        isFocused = focusedIndex == 4,
+                        jumpNumber = 5,
                         onDecrement = { changeSoundProfile(-1) },
                         onIncrement = { changeSoundProfile(1) }
                     )
@@ -241,8 +261,8 @@ internal fun SoundFeedbackSettingsScreen(
                         title = "Lid Snap Sound",
                         subtitle = "Play a crisp mechanical snap when closing the lid",
                         checked = lidSnapSound,
-                        isFocused = focusedIndex == 4,
-                        jumpNumber = 5,
+                        isFocused = focusedIndex == 5,
+                        jumpNumber = 6,
                         onCheckedChange = {
                             setLidSnapSound(it)
                         }

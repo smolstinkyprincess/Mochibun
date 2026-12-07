@@ -10,6 +10,7 @@ import one.crinklecod.mochibun.core.sound.SoundEffectManager
 import one.crinklecod.mochibun.core.system.ClamshellManager
 import one.crinklecod.mochibun.core.system.CursorServiceWatchdog
 import one.crinklecod.mochibun.core.system.LidLedManager
+import one.crinklecod.mochibun.core.system.MannerModeController
 import one.crinklecod.mochibun.core.system.MediaVolumeLockSync
 import one.crinklecod.mochibun.core.system.MemoryTrimTier
 import one.crinklecod.mochibun.core.system.memoryTrimTier
@@ -72,6 +73,7 @@ class MochibunApp : Application() {
         PetManager.init(this)
         // Registers the hardware key receiver; preference table loading runs off the main thread.
         HardwareRemapManager.init(this)
+        MannerModeController.init(this)
         SoundEffectManager.init(this)
         // VirtualCursorService is started on demand (F4 / cursor toggle) and stops when hidden.
         // CustomStickerRepository and TorchManager initialize lazily when Page 0 / sticker UIs /
@@ -94,6 +96,11 @@ class MochibunApp : Application() {
             CustomCardBorderManager.restore(this@MochibunApp)
             MediaVolumeLockSync.init(this@MochibunApp)
             PreferencesManager.syncSoftKeyNavToGlobal(this@MochibunApp)
+            PreferencesManager.syncMannerModeToGlobal(this@MochibunApp)
+            PreferencesManager.syncStarCustomRemappedToGlobal(
+                this@MochibunApp,
+                HardwareRemapManager.isStarCustomRemapped(this@MochibunApp)
+            )
             CursorPreferences.syncToggleKeyToGlobal(this@MochibunApp)
         }
     }

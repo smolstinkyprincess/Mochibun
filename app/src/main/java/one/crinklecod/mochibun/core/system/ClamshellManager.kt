@@ -109,6 +109,21 @@ object ClamshellManager {
     var lastPendingOpenActionUptimeMs: Long = 0L
         private set
 
+    /** Elapsed-realtime duration of the most recent non-OPEN_AWAKE interval when entering OPEN_AWAKE. */
+    @Volatile
+    var lastAwayDurationMs: Long = 0L
+        private set
+
+    /** Uptime timestamp of the most recent transition into OPEN_AWAKE. */
+    @Volatile
+    var lastOpenAwakeUptimeMs: Long = 0L
+        private set
+
+    /** Elapsed-realtime timestamp of the most recent transition into OPEN_AWAKE. */
+    @Volatile
+    var lastOpenAwakeElapsedMs: Long = 0L
+        private set
+
     @VisibleForTesting
     internal var uptimeMillisProvider: () -> Long = {
         try {
@@ -117,6 +132,17 @@ object ClamshellManager {
             0L
         }
     }
+
+    @VisibleForTesting
+    internal var elapsedRealtimeProvider: () -> Long = {
+        try {
+            SystemClock.elapsedRealtime()
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    private var awayFromOpenAwakeAtElapsedMs: Long? = null
 
     private val listeners = CopyOnWriteArrayList<ClamshellListener>()
     private var isReceiverRegistered = false
@@ -287,17 +313,26 @@ object ClamshellManager {
         _state.value = current
         Log.d(TAG, "Clamshell transition: $previous -> $current")
 
+        if (previous == ClamshellState.OPEN_AWAKE) {
+            awayFromOpenAwakeAtElapsedMs = elapsedRealtimeProvider()
+        }
         if (current.isClosed && !previous.isClosed) {
             closedSinceOpen = true
             fallbackScreenOffSinceOpen = false
             _lidCloseSequence.value++
         }
         if (current == ClamshellState.OPEN_AWAKE) {
+            val nowElapsed = elapsedRealtimeProvider()
+            val nowUptime = uptimeMillisProvider()
+            lastAwayDurationMs = awayFromOpenAwakeAtElapsedMs?.let { (nowElapsed - it).coerceAtLeast(0L) } ?: 0L
+            awayFromOpenAwakeAtElapsedMs = null
+            lastOpenAwakeElapsedMs = nowElapsed
+            lastOpenAwakeUptimeMs = nowUptime
             _openAwakeSequence.value++
             if (closedSinceOpen) {
                 closedSinceOpen = false
                 fallbackScreenOffSinceOpen = false
-                lastPendingOpenActionUptimeMs = uptimeMillisProvider()
+                lastPendingOpenActionUptimeMs = nowUptime
                 _pendingOpenActionSequence.value++
             }
         }
@@ -338,7 +373,25 @@ object ClamshellManager {
         fallbackScreenOffSinceOpen = false
         hardwareLidSourceOverride = null
         hingeSensorActive = false
+        awayFromOpenAwakeAtElapsedMs = null
         lastPendingOpenActionUptimeMs = 0L
+        lastAwayDurationMs = 0L
+        lastOpenAwakeUptimeMs = 0L
+        lastOpenAwakeElapsedMs = 0L
+        uptimeMillisProvider = {
+            try {
+                SystemClock.uptimeMillis()
+            } catch (_: Throwable) {
+                0L
+            }
+        }
+        elapsedRealtimeProvider = {
+            try {
+                SystemClock.elapsedRealtime()
+            } catch (_: Throwable) {
+                0L
+            }
+        }
         _lidCloseSequence.value = 0
         _openAwakeSequence.value = 0
         _pendingOpenActionSequence.value = 0

@@ -80,6 +80,7 @@ import one.crinklecod.mochibun.data.repository.WidgetSlot
 import one.crinklecod.mochibun.data.repository.currentCardBorderState
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.data.repository.MediaSessionTracker
+import one.crinklecod.mochibun.data.repository.NotificationTracker
 import one.crinklecod.mochibun.ui.dialogs.BuiltInPickerEntry
 import one.crinklecod.mochibun.ui.dialogs.PhotoFrameActionDialog
 import one.crinklecod.mochibun.ui.dialogs.StickerPickerDialog
@@ -259,7 +260,9 @@ fun WidgetPage(
             MediaSessionTracker.startTracking(context)
         }
         onDispose {
-            MediaSessionTracker.stopTracking()
+            if (!NotificationTracker.isServiceConnected.value) {
+                MediaSessionTracker.stopTracking()
+            }
         }
     }
 
