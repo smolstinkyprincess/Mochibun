@@ -60,6 +60,31 @@ enum class CornerDecoStamp(val id: String, val label: String) {
 }
 
 /**
+ * Clock face / frame style rendered on the Home screen.
+ */
+enum class HomeClockStyle(val id: String, val label: String) {
+    PIXEL("pixel", "Classic Pixel"),
+    FLIP_CLOCK("flip_clock", "Split-Flap Flip"),
+    RETRO_LCD("retro_lcd", "Retro LCD"),
+    DECO_BOW("deco_bow", "Deco Lace & Bow"),
+    ANALOG("analog", "Pocket Analog"),
+    MINIMAL("minimal", "Floating Minimal");
+
+    companion object {
+        fun fromId(id: String?): HomeClockStyle {
+            val trimmed = id?.trim()
+            return entries.firstOrNull {
+                it.id.equals(trimmed, ignoreCase = true) ||
+                    it.name.equals(trimmed, ignoreCase = true)
+            } ?: PIXEL
+        }
+    }
+
+    fun next(): HomeClockStyle = entries[(ordinal + 1) % entries.size]
+    fun previous(): HomeClockStyle = entries[(ordinal - 1 + entries.size) % entries.size]
+}
+
+/**
  * Destination where Quick Memo (`#` hold on Home) is surfaced.
  */
 enum class QuickMemoDisplayMode(val id: String, val label: String) {
@@ -318,6 +343,8 @@ object PreferencesManager {
     val DEFAULT_HOME_MASCOT_SIZE = HomeMascotSize.SMALL.id
     const val KEY_CORNER_DECO_STAMP = "pref_corner_deco_stamp"
     val DEFAULT_CORNER_DECO_STAMP = CornerDecoStamp.NONE.id
+    const val KEY_HOME_CLOCK_STYLE = "pref_home_clock_style"
+    val DEFAULT_HOME_CLOCK_STYLE = HomeClockStyle.PIXEL.id
     const val KEY_SHOW_CELLULAR_STATUS_ICON = "pref_show_cellular_status_icon"
     const val DEFAULT_SHOW_CELLULAR_STATUS_ICON = false
     const val KEY_QUICK_MEMO_TEXT = "pref_quick_memo_text"
@@ -453,6 +480,10 @@ object PreferencesManager {
     /** Selected purikura pixel-art corner deco stamp for cards and dialogs. */
     val cornerDecoStamp: StateFlow<CornerDecoStamp>
         get() = AppearancePrefs.cornerDecoStamp
+
+    /** Clock face / frame style shown on the Home screen. */
+    val homeClockStyle: StateFlow<HomeClockStyle>
+        get() = AppearancePrefs.homeClockStyle
 
     /** Whether cellular signal bars & data-type icons are shown in the SystemUI status bar. */
     val showCellularStatusIcon: StateFlow<Boolean>
@@ -591,6 +622,12 @@ object PreferencesManager {
 
     fun setCornerDecoStamp(context: Context, stamp: CornerDecoStamp) =
         AppearancePrefs.setCornerDecoStamp(context, stamp)
+
+    fun getHomeClockStyle(context: Context): HomeClockStyle =
+        AppearancePrefs.getHomeClockStyle(context)
+
+    fun setHomeClockStyle(context: Context, style: HomeClockStyle) =
+        AppearancePrefs.setHomeClockStyle(context, style)
 
     fun isShowCellularStatusIcon(context: Context): Boolean =
         AppearancePrefs.isShowCellularStatusIcon(context)

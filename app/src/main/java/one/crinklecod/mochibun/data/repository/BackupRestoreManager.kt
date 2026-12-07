@@ -16,7 +16,9 @@ import one.crinklecod.mochibun.data.model.CONTROLLED_STATIC_KEYCODES
 import one.crinklecod.mochibun.data.model.FavoriteFolder
 import one.crinklecod.mochibun.data.model.PhysicalKey
 import one.crinklecod.mochibun.data.prefs.ClickMethod
+import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
 import one.crinklecod.mochibun.data.prefs.CursorPreferences
+import one.crinklecod.mochibun.data.prefs.HomeClockStyle
 import one.crinklecod.mochibun.data.prefs.HomeMascotSize
 import one.crinklecod.mochibun.data.prefs.HotspotAlignment
 import one.crinklecod.mochibun.data.prefs.LidOpenAction
@@ -105,6 +107,7 @@ object BackupRestoreManager {
         themeObj.put("wallpaper_overlay_enabled", PreferencesManager.isWallpaperOverlayEnabled(context))
         themeObj.put("home_mascot_size", PreferencesManager.getHomeMascotSize(context).id)
         themeObj.put("corner_deco_stamp", PreferencesManager.getCornerDecoStamp(context).id)
+        themeObj.put("home_clock_style", PreferencesManager.getHomeClockStyle(context).id)
         themeObj.put("show_cellular_status_icon", PreferencesManager.isShowCellularStatusIcon(context))
         themeObj.put("theme_font_family", PreferencesManager.getThemeFontFamily(context))
         themeObj.put("theme_border_style", PreferencesManager.getThemeBorderStyle(context))
@@ -362,6 +365,9 @@ object BackupRestoreManager {
         theme.requiredBoolean("wallpaper_overlay_enabled")
         if (theme.has("home_mascot_size")) {
             theme.requiredString("home_mascot_size", maxLength = 32)
+        }
+        if (theme.has("home_clock_style")) {
+            theme.requiredString("home_clock_style", maxLength = 32, allowBlank = true)
         }
         if (theme.has("theme_font_family")) {
             val fontFamily = theme.requiredString("theme_font_family", maxLength = 128)
@@ -852,15 +858,23 @@ object BackupRestoreManager {
             if (themeObj?.has("corner_deco_stamp") == true) {
                 PreferencesManager.setCornerDecoStamp(
                     context,
-                    one.crinklecod.mochibun.data.prefs.CornerDecoStamp.fromId(
+                    CornerDecoStamp.fromId(
                         themeObj.optString("corner_deco_stamp")
                     )
                 )
             } else {
                 PreferencesManager.setCornerDecoStamp(
                     context,
-                    one.crinklecod.mochibun.data.prefs.CornerDecoStamp.NONE
+                    CornerDecoStamp.NONE
                 )
+            }
+            if (themeObj?.has("home_clock_style") == true) {
+                PreferencesManager.setHomeClockStyle(
+                    context,
+                    HomeClockStyle.fromId(themeObj.optString("home_clock_style"))
+                )
+            } else {
+                PreferencesManager.setHomeClockStyle(context, HomeClockStyle.PIXEL)
             }
             PreferencesManager.setShowCellularStatusIcon(
                 context,

@@ -157,4 +157,30 @@ class SettingsPreferencesTest {
         assertEquals("♡ Flashlight On ♡", TorchManager.toastText(true))
         assertEquals("♡ Flashlight Off ♡", TorchManager.toastText(false))
     }
+
+    @Test
+    fun homeClockStylePersistsAndDefaultsToPixel() {
+        val context = RuntimeEnvironment.getApplication()
+        PreferencesManager.init(context)
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.HomeClockStyle.PIXEL,
+            PreferencesManager.getHomeClockStyle(context)
+        )
+        PreferencesManager.setHomeClockStyle(
+            context,
+            one.crinklecod.mochibun.data.prefs.HomeClockStyle.ANALOG
+        )
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.HomeClockStyle.ANALOG,
+            PreferencesManager.getHomeClockStyle(context)
+        )
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.HomeClockStyle.ANALOG,
+            PreferencesManager.homeClockStyle.value
+        )
+        PreferencesManager.setHomeClockStyle(
+            context,
+            one.crinklecod.mochibun.data.prefs.HomeClockStyle.PIXEL
+        )
+    }
 }

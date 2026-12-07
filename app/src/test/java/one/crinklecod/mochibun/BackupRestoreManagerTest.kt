@@ -480,6 +480,32 @@ class BackupRestoreManagerTest {
         )
     }
 
+    @Test
+    fun homeClockStyle_roundTripsAndDefaultsOnUnknownOrLegacy() {
+        val context = RuntimeEnvironment.getApplication()
+        PreferencesManager.init(context)
+        PreferencesManager.setHomeClockStyle(context, one.crinklecod.mochibun.data.prefs.HomeClockStyle.DECO_BOW)
+
+        val backup = JSONObject(BackupRestoreManager.createBackupJson(context))
+        assertEquals("deco_bow", backup.getJSONObject("theme").getString("home_clock_style"))
+
+        PreferencesManager.setHomeClockStyle(context, one.crinklecod.mochibun.data.prefs.HomeClockStyle.PIXEL)
+        BackupRestoreManager.restoreBackupJson(context, backup.toString()).getOrThrow()
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.HomeClockStyle.DECO_BOW,
+            PreferencesManager.getHomeClockStyle(context)
+        )
+
+        val unknownBackup = JSONObject(backup.toString()).apply {
+            getJSONObject("theme").put("home_clock_style", "NONEXISTENT_STYLE")
+        }
+        BackupRestoreManager.restoreBackupJson(context, unknownBackup.toString()).getOrThrow()
+        assertEquals(
+            one.crinklecod.mochibun.data.prefs.HomeClockStyle.PIXEL,
+            PreferencesManager.getHomeClockStyle(context)
+        )
+    }
+
     private fun validBackupJson(): JSONObject = JSONObject()
         .put("version", BackupRestoreManager.CURRENT_BACKUP_VERSION)
         .put("timestamp", 1_700_000_000_000L)

@@ -1,5 +1,5 @@
 Mochibun v2.10.2 ♡
-- Custom Stickers & Die-Cut Borders: Import sticker images or folders to Widgets with puffy white die-cut borders.
-- Purikura Stamps & Manner Mode Pill: Pin pixel corner stamps to cards and hold * off Favorites on Home for a Manner Mode toast.
+- Custom Stickers & Purikura Stamps: Import puffy die-cut stickers to Widgets and pin 16 pixel corner stamps to cards.
+- System-Wide Manner Mode & Clock Styles: Hold * outside typing to cycle Ring/Vibrate/Silent, and customize your Home clock style.
 - Quick Memo, Pet Pill & Status Bar: Sync memos to Post-Its, browse Favorites during the Pet Pill timer, and toggle the cellular icon.
-- Fixed Vol Down + End/Power screenshots and smoother Home D-pad navigation.
+- Fixed Vol Down + End/Power screenshots and cut RAM use by ~30%.

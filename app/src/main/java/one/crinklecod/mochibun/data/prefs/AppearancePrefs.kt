@@ -8,6 +8,7 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_APP_DRAWER_
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_CORNER_DECO_STAMP
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_CUSTOM_USER_NAME
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_FOLDER_SCATTER_LAYOUT
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_HOME_CLOCK_STYLE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_HOME_MASCOT_SIZE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_PHOTO_FRAME_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_PHOTO_FRAME_LABEL
@@ -26,6 +27,7 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_APP_DRAWER_SORT
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_CORNER_DECO_STAMP
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_CUSTOM_USER_NAME
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_FOLDER_SCATTER_LAYOUT
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_HOME_CLOCK_STYLE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_HOME_MASCOT_SIZE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_J2ME_AUTO_SYNC_ON_LAUNCH
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_J2ME_CONFIGS_FOLDER_URI
@@ -125,6 +127,9 @@ internal object AppearancePrefs {
     private val _cornerDecoStamp = MutableStateFlow(CornerDecoStamp.NONE)
     val cornerDecoStamp: StateFlow<CornerDecoStamp> = _cornerDecoStamp.asStateFlow()
 
+    private val _homeClockStyle = MutableStateFlow(HomeClockStyle.PIXEL)
+    val homeClockStyle: StateFlow<HomeClockStyle> = _homeClockStyle.asStateFlow()
+
     private val _showCellularStatusIcon = MutableStateFlow(DEFAULT_SHOW_CELLULAR_STATUS_ICON)
     val showCellularStatusIcon: StateFlow<Boolean> = _showCellularStatusIcon.asStateFlow()
 
@@ -196,6 +201,9 @@ internal object AppearancePrefs {
         )
         _cornerDecoStamp.value = CornerDecoStamp.fromId(
             prefs.getString(KEY_CORNER_DECO_STAMP, DEFAULT_CORNER_DECO_STAMP)
+        )
+        _homeClockStyle.value = HomeClockStyle.fromId(
+            prefs.getString(KEY_HOME_CLOCK_STYLE, DEFAULT_HOME_CLOCK_STYLE)
         )
         _showCellularStatusIcon.value = prefs.getBoolean(
             KEY_SHOW_CELLULAR_STATUS_ICON,
@@ -303,6 +311,20 @@ internal object AppearancePrefs {
     fun setCornerDecoStamp(context: Context, stamp: CornerDecoStamp) {
         getPrefs(context).edit().putString(KEY_CORNER_DECO_STAMP, stamp.id).apply()
         _cornerDecoStamp.value = stamp
+    }
+
+    fun getHomeClockStyle(context: Context): HomeClockStyle =
+        if (initialized) {
+            _homeClockStyle.value
+        } else {
+            HomeClockStyle.fromId(
+                getPrefs(context).getString(KEY_HOME_CLOCK_STYLE, DEFAULT_HOME_CLOCK_STYLE)
+            )
+        }
+
+    fun setHomeClockStyle(context: Context, style: HomeClockStyle) {
+        getPrefs(context).edit().putString(KEY_HOME_CLOCK_STYLE, style.id).apply()
+        _homeClockStyle.value = style
     }
 
     fun isShowCellularStatusIcon(context: Context): Boolean =

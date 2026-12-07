@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import one.crinklecod.mochibun.core.sound.SoundEffect
 import one.crinklecod.mochibun.core.sound.SoundEffectManager
 import one.crinklecod.mochibun.data.prefs.CornerDecoStamp
+import one.crinklecod.mochibun.data.prefs.HomeClockStyle
 import one.crinklecod.mochibun.data.prefs.HomeMascotSize
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.J2meGameRepository
@@ -105,9 +106,6 @@ import one.crinklecod.mochibun.ui.theme.*
 import one.crinklecod.mochibun.ui.components.*
 import one.crinklecod.mochibun.pet.PetManager
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 // dynamic pastel theme colors provided via LocalLauncherTheme and MochibunThemePalette
@@ -270,6 +268,7 @@ fun HomeScreen(
             // 2. Digital Clock & Date Section
             HomeClockSlot(
                 isHomeScreenActive = isHomeScreenActive,
+                isHomeVisible = isHomeVisible,
                 homeFocusAreaProvider = homeFocusAreaProvider,
                 onClick = onClockClick
             )
@@ -369,14 +368,18 @@ private fun HomeBannerSlot(
 @Composable
 private fun HomeClockSlot(
     isHomeScreenActive: Boolean,
+    isHomeVisible: Boolean,
     homeFocusAreaProvider: () -> Int,
     onClick: () -> Unit
 ) {
     val isFocused by remember(isHomeScreenActive, homeFocusAreaProvider) {
         derivedStateOf { isHomeScreenActive && homeFocusAreaProvider() == 3 }
     }
+    val clockStyle by PreferencesManager.homeClockStyle.collectAsState()
     ClockWidget(
         isFocused = isFocused,
+        isHomeActive = isHomeVisible,
+        style = clockStyle,
         onClick = onClick
     )
 }
@@ -787,44 +790,15 @@ fun launchClockApp(context: Context) {
 fun ClockWidget(
     modifier: Modifier = Modifier,
     isFocused: Boolean = false,
+    isHomeActive: Boolean = true,
+    style: HomeClockStyle = HomeClockStyle.PIXEL,
     onClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val theme = LocalLauncherTheme.current
-    val palette = theme.palette
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val snapshot = rememberHomeClockSnapshot()
 
     var hasComposeFocus by remember { mutableStateOf(false) }
     val effectiveFocused = isFocused || hasComposeFocus
-
-    val timeFormat = remember { SimpleDateFormat("h:mm", Locale.getDefault()) }
-    val amPmFormat = remember { SimpleDateFormat("a", Locale.getDefault()) }
-    val dateFormat = remember { SimpleDateFormat("EEEE, MMMM d", Locale.getDefault()) }
-
-    val initialNow = remember { Date() }
-    var formattedTime by remember { mutableStateOf(timeFormat.format(initialNow)) }
-    var formattedAmPm by remember { mutableStateOf(amPmFormat.format(initialNow)) }
-    var formattedDate by remember { mutableStateOf(dateFormat.format(initialNow)) }
-
-    // Coroutine updates strictly on minute boundaries while RESUMED
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                val nowMs = System.currentTimeMillis()
-                val nowDate = Date(nowMs)
-                val newTime = timeFormat.format(nowDate)
-                val newAmPm = amPmFormat.format(nowDate)
-                val newDate = dateFormat.format(nowDate)
-
-                if (formattedTime != newTime) formattedTime = newTime
-                if (formattedAmPm != newAmPm) formattedAmPm = newAmPm
-                if (formattedDate != newDate) formattedDate = newDate
-
-                val delayToNextMinute = (60_000L - (nowMs % 60_000L)).coerceIn(1_000L, 60_000L)
-                delay(delayToNextMinute)
-            }
-        }
-    }
 
     val handleActivate = {
         SoundEffectManager.play(context, SoundEffect.SELECT)
@@ -835,10 +809,11 @@ fun ClockWidget(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 2.dp)
+            .graphicsLayer { clip = false }
             .softGlowFocus(
                 isSelected = effectiveFocused,
                 cornerRadius = 18.dp,
@@ -863,74 +838,13 @@ fun ClockWidget(
                 indication = null
             ) {
                 handleActivate()
-            }
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            // Left floating accents: heart and sparkle
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(end = 14.dp)
-            ) {
-                Text(
-                    text = "♥",
-                    fontSize = 16.sp,
-                    color = palette.primary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                SparkleAccent(size = 14.dp, color = palette.outline)
-            }
-
-            // Big digital time with trailing AM/PM aligned to midline/baseline
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            ) {
-                Text(
-                    text = formattedTime,
-                    fontSize = 54.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = theme.greetingColor,
-                    letterSpacing = (-1).sp
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = formattedAmPm,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = theme.greetingColor,
-                    modifier = Modifier.padding(bottom = 7.dp)
-                )
-            }
-
-            // Right floating accents: sparkle and heart
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(start = 14.dp)
-            ) {
-                SparkleAccent(size = 14.dp, color = palette.outline)
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "♥",
-                    fontSize = 16.sp,
-                    color = palette.primary
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Subtitle formatted date
-        Text(
-            text = formattedDate,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = theme.greetingColor,
-            textAlign = TextAlign.Center
+        HomeClockContent(
+            style = style,
+            snapshot = snapshot,
+            isHomeActive = isHomeActive
         )
     }
 }

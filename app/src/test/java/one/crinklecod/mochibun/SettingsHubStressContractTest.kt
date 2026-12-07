@@ -461,8 +461,12 @@ class SettingsHubStressContractTest {
                 hasCustomBorder = true
             ).size
         )
-        assertEquals(4, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = true).size)
-        assertEquals(3, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false).size)
+        assertEquals(5, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = true).size)
+        assertEquals(4, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false).size)
+        assertTrue(
+            appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false)
+                .contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceGreetingTickerRowId.CLOCK_STYLE.id)
+        )
         assertTrue(
             appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false)
                 .contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceGreetingTickerRowId.QUICK_MEMO_PIN.id)

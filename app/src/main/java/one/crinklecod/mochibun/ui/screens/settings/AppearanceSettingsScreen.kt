@@ -61,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.crinklecod.mochibun.core.sound.SoundEffect
 import one.crinklecod.mochibun.core.sound.SoundEffectManager
+import one.crinklecod.mochibun.data.prefs.HomeClockStyle
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.BundlePreviewData
 import one.crinklecod.mochibun.data.repository.CustomCardBorderManager
@@ -128,6 +129,7 @@ internal enum class AppearanceTypographyBordersRowId(val id: String) {
 
 internal enum class AppearanceGreetingTickerRowId(val id: String) {
     NAME("name"),
+    CLOCK_STYLE("clock_style"),
     SUB_DISPLAY_TICKER("sub_display_ticker"),
     SUB_DISPLAY_STYLE("sub_display_style"),
     QUICK_MEMO_PIN("quick_memo_pin")
@@ -187,6 +189,7 @@ internal fun appearanceGreetingTickerRows(
     isSubDisplayTickerEnabled: Boolean
 ): List<AppearanceGreetingTickerRowId> = buildList {
     add(AppearanceGreetingTickerRowId.NAME)
+    add(AppearanceGreetingTickerRowId.CLOCK_STYLE)
     add(AppearanceGreetingTickerRowId.SUB_DISPLAY_TICKER)
     if (isSubDisplayTickerEnabled) add(AppearanceGreetingTickerRowId.SUB_DISPLAY_STYLE)
     add(AppearanceGreetingTickerRowId.QUICK_MEMO_PIN)
@@ -1326,6 +1329,7 @@ internal fun AppearanceGreetingTickerSettingsScreen(
     var customName by remember { mutableStateOf(PreferencesManager.getCustomUserName(context)) }
     var isEditingName by remember { mutableStateOf(false) }
     var tempNameInput by remember { mutableStateOf(customName) }
+    val homeClockStyle by PreferencesManager.homeClockStyle.collectAsState()
     val isSubDisplayTickerEnabled by PreferencesManager.isSubDisplayTickerEnabled.collectAsState()
     val isSubDisplayTickerDark by PreferencesManager.isSubDisplayTickerDark.collectAsState()
     val quickMemoDisplayMode by PreferencesManager.quickMemoDisplayMode.collectAsState()
@@ -1372,6 +1376,8 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                 tempNameInput = customName
                 isEditingName = true
             }
+            AppearanceGreetingTickerRowId.CLOCK_STYLE ->
+                PreferencesManager.setHomeClockStyle(context, homeClockStyle.next())
             AppearanceGreetingTickerRowId.SUB_DISPLAY_TICKER ->
                 PreferencesManager.setSubDisplayTickerEnabled(context, !isSubDisplayTickerEnabled)
             AppearanceGreetingTickerRowId.SUB_DISPLAY_STYLE ->
@@ -1435,6 +1441,15 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                 if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || native.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                     if (event.type == KeyEventType.KeyDown) {
                         when (rows.getOrNull(focusedIndex)) {
+                            AppearanceGreetingTickerRowId.CLOCK_STYLE -> {
+                                val next = if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                                    homeClockStyle.previous()
+                                } else {
+                                    homeClockStyle.next()
+                                }
+                                PreferencesManager.setHomeClockStyle(context, next)
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                            }
                             AppearanceGreetingTickerRowId.SUB_DISPLAY_STYLE -> {
                                 PreferencesManager.setSubDisplayTickerDark(context, !isSubDisplayTickerDark)
                                 SoundEffectManager.play(context, SoundEffect.NAV)
@@ -1465,6 +1480,22 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                         isFocused = isRowFocused(AppearanceGreetingTickerRowId.NAME),
                         jumpNumber = jumpNumber(AppearanceGreetingTickerRowId.NAME),
                         onClick = { activateRow(AppearanceGreetingTickerRowId.NAME) }
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SettingsStepperRow(
+                        title = "Clock Style",
+                        subtitle = "Choose your Home screen clock face (${HomeClockStyle.entries.size} styles)",
+                        valueDisplay = homeClockStyle.label,
+                        isFocused = isRowFocused(AppearanceGreetingTickerRowId.CLOCK_STYLE),
+                        jumpNumber = jumpNumber(AppearanceGreetingTickerRowId.CLOCK_STYLE),
+                        onDecrement = {
+                            PreferencesManager.setHomeClockStyle(context, homeClockStyle.previous())
+                            SoundEffectManager.play(context, SoundEffect.NAV)
+                        },
+                        onIncrement = {
+                            PreferencesManager.setHomeClockStyle(context, homeClockStyle.next())
+                            SoundEffectManager.play(context, SoundEffect.NAV)
+                        }
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     SettingsToggleRow(
