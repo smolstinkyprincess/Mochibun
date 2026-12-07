@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Binder
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
@@ -84,6 +86,7 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         // (beforeDispatching) volume presses never collide and Vol Up/Down stay independent.
         private val screenOffVolumeTracker = VolumeKeyHoldTracker()
         private val dispatchVolumeTracker = VolumeKeyHoldTracker()
+        private val interceptKeyOwnershipTracker = InterceptKeyOwnershipTracker()
 
         @Volatile
         private var appStateReceiverRegistered = false
@@ -127,6 +130,12 @@ class MochibunKeyHook : IXposedHookLoadPackage {
 
         @Volatile
         private var heartbeatRecorded = false
+
+        @Volatile
+        private var recordedHeartbeatBootCount: Int = Int.MIN_VALUE
+
+        @Volatile
+        private var bootCompletedHeartbeatSynced = false
 
         @Volatile
         private var hookStatusInitialized = false
@@ -192,42 +201,110 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                 }
             }
         )
+        val bootRetryHook = object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                try {
+                    if (hookStatusInitialized) return
+                    val context = XposedHelpers.getObjectField(param.thisObject, "mContext") as? Context
+                    if (context != null) initializeHookStatus(context)
+                } catch (_: Throwable) {}
+            }
+        }
+        XposedBridge.hookAllMethods(pwmClass, "systemReady", bootRetryHook)
+        XposedBridge.hookAllMethods(pwmClass, "systemBooted", bootRetryHook)
     }
 
     private fun handleInterceptKey(param: XC_MethodHook.MethodHookParam) {
         val event = param.args[0] as? KeyEvent ?: return
         val keyCode = event.keyCode
+        val scanCode = event.scanCode
         val action = event.action
+        val downTime = event.downTime
         val isDown = action == KeyEvent.ACTION_DOWN
+        val isFreshDown = isDown && event.repeatCount == 0
 
         val phoneWindowManager = param.thisObject
         val context = XposedHelpers.getObjectField(phoneWindowManager, "mContext") as? Context
         if (context != null && !hookStatusInitialized) initializeHookStatus(context)
+        if (context != null && isHookEnabled()) ensureAppStateReceiver(context)
+
+        // Symmetric press ownership:
+        // - If Mochibun swallowed ACTION_DOWN, always swallow repeats and the matching ACTION_UP
+        //   even if focus, cursor, input, or hook state changed mid-press.
+        // - If Mochibun let ACTION_DOWN pass through to PhoneWindowManager, never swallow repeats
+        //   or ACTION_UP so KeyCombinationManager.mDownTimes never gets stuck with an un-released key.
+        if (isFreshDown) {
+            interceptKeyOwnershipTracker.clearForUnownedFreshDown(keyCode, scanCode)
+            if (keyCode == KeyEvent.KEYCODE_HOME || scanCode == 172 || scanCode == 102) {
+                isHomePressedOnMochibun = false
+            }
+        } else {
+            val owned = interceptKeyOwnershipTracker.matchExisting(action, keyCode, scanCode, downTime)
+            if (owned != null) {
+                when (owned.owner) {
+                    InterceptKeyOwnershipTracker.Owner.CURSOR_TOGGLE -> Unit
+                    InterceptKeyOwnershipTracker.Owner.CURSOR_KEY ->
+                        forwardCursorKey(context, event, owned.cursorKeyCode)
+                    InterceptKeyOwnershipTracker.Owner.HOME -> {
+                        if (!isDown) isHomePressedOnMochibun = false
+                        broadcastHomeTrigger(context, event)
+                    }
+                    InterceptKeyOwnershipTracker.Owner.LSK -> broadcastLskTrigger(context, event)
+                    InterceptKeyOwnershipTracker.Owner.BACK -> broadcastBackTrigger(context, event)
+                    InterceptKeyOwnershipTracker.Owner.FUNCTION_KEY -> broadcastHardwareKey(context, event)
+                }
+                param.result = 0
+                return
+            }
+
+            // Screen-off Media Volume Lock release (or screen-off -> screen-on mid-press release)
+            if (MochibunSystemActions.mediaVolumeDirection(keyCode) != null && isHookEnabled()) {
+                val policyFlags = param.args[1] as? Int ?: 0
+                val handleScreenOff = MediaVolumeHookPolicy.shouldHandleInBeforeQueueing(policyFlags) ||
+                    (!isDown && screenOffVolumeTracker.isOwned(keyCode, downTime))
+                if (handleScreenOff && handleMediaVolumeKeyBeforeQueueing(context, event)) {
+                    param.result = 0
+                    return
+                }
+            }
+            return
+        }
+
         if (!isHookEnabled()) return
-        if (context != null) ensureAppStateReceiver(context)
 
         // 1. Cursor toggle: F4 side key (scanCode 62) always, plus the user's chosen toggle key
         val isToggleKey = MochibunSystemActions.isCursorToggleKey(
             keyCode,
-            event.scanCode,
+            scanCode,
             cursorToggleKeyCode(),
             isAppInputActive
         )
         if (isToggleKey) {
-            if (isDown && event.repeatCount == 0) {
-                isCursorActive = !isCursorActive
-                XposedBridge.log("$TAG: toggle key $keyCode pressed -> isCursorActive=$isCursorActive")
-                broadcastCursorToggle(context, isCursorActive)
-            }
+            interceptKeyOwnershipTracker.markOwned(
+                keyCode,
+                scanCode,
+                downTime,
+                InterceptKeyOwnershipTracker.Owner.CURSOR_TOGGLE
+            )
+            isCursorActive = !isCursorActive
+            XposedBridge.log("$TAG: toggle key $keyCode pressed -> isCursorActive=$isCursorActive")
+            broadcastCursorToggle(context, isCursorActive)
 
-            // Swallow key from the OS on both ACTION_DOWN and ACTION_UP
+            // Swallow key from the OS on ACTION_DOWN (and matching ACTION_UP via tracker)
             param.result = 0
             return
         }
 
         // 2. Cursor active redirection
-        val cursorKeyCode = MochibunSystemActions.cursorKeyCodeForEvent(keyCode, event.scanCode)
+        val cursorKeyCode = MochibunSystemActions.cursorKeyCodeForEvent(keyCode, scanCode)
         if (isCursorActive && cursorKeyCode != null) {
+            interceptKeyOwnershipTracker.markOwned(
+                keyCode,
+                scanCode,
+                downTime,
+                InterceptKeyOwnershipTracker.Owner.CURSOR_KEY,
+                cursorKeyCode
+            )
             forwardCursorKey(context, event, cursorKeyCode)
             // Swallow key so foreground application and OS never receive directional or numeric inputs
             param.result = 0
@@ -235,40 +312,34 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         }
 
         // 3. Launcher HOME handling with press-state tracking and Quick Settings toggle
-        val isHome = keyCode == KeyEvent.KEYCODE_HOME || event.scanCode == 172 || event.scanCode == 102
+        val isHome = keyCode == KeyEvent.KEYCODE_HOME || scanCode == 172 || scanCode == 102
         if (isHome) {
-            if (isDown) {
-                val topActivity = getTopActivity(phoneWindowManager, context)
-                val isMochibunForeground = topActivity?.packageName == PACKAGE_MOCHIBUN
-                val isMochibunHome = isMochibunForeground && (
-                    topActivity?.className?.isEmpty() == true ||
-                    topActivity?.className == ACTIVITY_MAIN ||
-                    topActivity?.className?.endsWith("MainActivity") == true
-                )
-                val isShadeOverMochibun = !isMochibunHome && isNotificationShadeOverMochibun(phoneWindowManager, context)
+            val topActivity = getTopActivity(phoneWindowManager, context)
+            val isMochibunForeground = topActivity?.packageName == PACKAGE_MOCHIBUN
+            val isMochibunHome = isMochibunForeground && (
+                topActivity?.className?.isEmpty() == true ||
+                topActivity?.className == ACTIVITY_MAIN ||
+                topActivity?.className?.endsWith("MainActivity") == true
+            )
+            val isShadeOverMochibun = !isMochibunHome && isNotificationShadeOverMochibun(phoneWindowManager, context)
 
-                if (isMochibunHome || isShadeOverMochibun) {
-                    isHomePressedOnMochibun = true
-                    broadcastHomeTrigger(context, event)
-                    // Swallow KEYCODE_HOME so OS default Home intent / assistant launch is suppressed
-                    param.result = 0
-                    return
-                }
-            } else {
-                // ACTION_UP or non-down action: swallow release if the press began on Mochibun or shade
-                if (isHomePressedOnMochibun) {
-                    isHomePressedOnMochibun = false
-                    broadcastHomeTrigger(context, event)
-                    // CRITICAL: Swallow ACTION_UP from the OS so PhoneWindowManager never invokes
-                    // closeSystemDialogs() / collapsePanels() on Home key release!
-                    param.result = 0
-                    return
-                }
+            if (isMochibunHome || isShadeOverMochibun) {
+                isHomePressedOnMochibun = true
+                interceptKeyOwnershipTracker.markOwned(
+                    keyCode,
+                    scanCode,
+                    downTime,
+                    InterceptKeyOwnershipTracker.Owner.HOME
+                )
+                broadcastHomeTrigger(context, event)
+                // Swallow KEYCODE_HOME so OS default Home intent / assistant launch is suppressed
+                param.result = 0
+                return
             }
         }
 
         // Launcher LSK & RSK (Recents & Back) handling when Mochibun is in foreground
-        val isAppSwitch = keyCode == KeyEvent.KEYCODE_APP_SWITCH || event.scanCode == SCANCODE_APP_SWITCH
+        val isAppSwitch = keyCode == KeyEvent.KEYCODE_APP_SWITCH || scanCode == SCANCODE_APP_SWITCH
         val isBack = keyCode == KeyEvent.KEYCODE_BACK
 
         // Soft-Key Navigation off in Mochibun settings: leave Recents / Back to the OS
@@ -278,6 +349,12 @@ class MochibunKeyHook : IXposedHookLoadPackage {
 
             if (isMochibunForeground) {
                 if (isAppSwitch) {
+                    interceptKeyOwnershipTracker.markOwned(
+                        keyCode,
+                        scanCode,
+                        downTime,
+                        InterceptKeyOwnershipTracker.Owner.LSK
+                    )
                     broadcastLskTrigger(context, event)
                     // Swallow KEYCODE_APP_SWITCH so OS Recents overview is never triggered
                     param.result = 0
@@ -288,6 +365,12 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                             topActivity.className.endsWith("MainActivity")
 
                     if (isMochibunHome) {
+                        interceptKeyOwnershipTracker.markOwned(
+                            keyCode,
+                            scanCode,
+                            downTime,
+                            InterceptKeyOwnershipTracker.Owner.BACK
+                        )
                         broadcastBackTrigger(context, event)
                         // Swallow KEYCODE_BACK on Home to prevent OS minimization
                         param.result = 0
@@ -314,9 +397,15 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                 keyCode == KeyEvent.KEYCODE_F2 ||
                 keyCode == KeyEvent.KEYCODE_F3 ||
                 keyCode == KeyEvent.KEYCODE_CAMERA ||
-                when (event.scanCode) { 59, 60, 61, 212 -> true else -> false }
+                when (scanCode) { 59, 60, 61, 212 -> true else -> false }
 
         if (isFunctionKey) {
+            interceptKeyOwnershipTracker.markOwned(
+                keyCode,
+                scanCode,
+                downTime,
+                InterceptKeyOwnershipTracker.Owner.FUNCTION_KEY
+            )
             broadcastHardwareKey(context, event)
             // Swallow key so stock ROM apps never launch and F3 long press never crashes
             param.result = 0
@@ -329,32 +418,48 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         synchronized(MochibunKeyHook::class.java) {
             if (hookStatusInitialized) return
             systemServerResolver = context.contentResolver
-            if (!heartbeatRecorded) {
-                try {
-                    Settings.Global.putLong(
-                        context.contentResolver,
-                        PreferencesManager.GLOBAL_KEY_HOOK_ALIVE_ELAPSED,
-                        SystemClock.elapsedRealtime()
-                    )
-                    Settings.Global.putInt(
-                        context.contentResolver,
-                        PreferencesManager.GLOBAL_KEY_HOOK_ALIVE_BOOT_COUNT,
-                        Settings.Global.getInt(
-                            context.contentResolver,
-                            Settings.Global.BOOT_COUNT,
-                            -1
-                        )
-                    )
-                } catch (t: Throwable) {
-                    XposedBridge.log("$TAG: Failed to record key hook heartbeat: ${t.message}")
-                }
-                heartbeatRecorded = true
-            }
+            recordHeartbeat(context)
             ensureKeyHookStatusReceiver(context)
             // Register early so the Media Volume Lock state is known before the first volume press
             ensureAppStateReceiver(context)
             hasHookSettingCheck = false
-            hookStatusInitialized = true
+            hookStatusInitialized =
+                heartbeatRecorded && keyHookStatusReceiverRegistered && appStateReceiverRegistered
+        }
+    }
+
+    /**
+     * Writes the current boot-scoped hook heartbeat to Settings.Global whenever it hasn't been
+     * recorded yet or BOOT_COUNT has incremented (Android increments BOOT_COUNT after
+     * PhoneWindowManager.systemReady(), around BOOT_COMPLETED).
+     */
+    private fun recordHeartbeat(context: Context): Boolean {
+        val resolver = context.contentResolver
+        return try {
+            val currentBootCount = Settings.Global.getInt(
+                resolver,
+                Settings.Global.BOOT_COUNT,
+                -1
+            )
+            if (heartbeatRecorded && currentBootCount == recordedHeartbeatBootCount) {
+                return true
+            }
+            Settings.Global.putLong(
+                resolver,
+                PreferencesManager.GLOBAL_KEY_HOOK_ALIVE_ELAPSED,
+                SystemClock.elapsedRealtime()
+            )
+            Settings.Global.putInt(
+                resolver,
+                PreferencesManager.GLOBAL_KEY_HOOK_ALIVE_BOOT_COUNT,
+                currentBootCount
+            )
+            recordedHeartbeatBootCount = currentBootCount
+            heartbeatRecorded = true
+            true
+        } catch (t: Throwable) {
+            XposedBridge.log("$TAG: Failed to record key hook heartbeat: ${t.message}")
+            false
         }
     }
 
@@ -377,6 +482,28 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                             ) == 1
                         } catch (_: Throwable) {
                             true
+                        }
+                        if (!bootCompletedHeartbeatSynced && heartbeatRecorded) {
+                            try {
+                                val currentBootCount = Settings.Global.getInt(
+                                    resolver,
+                                    Settings.Global.BOOT_COUNT,
+                                    -1
+                                )
+                                if (currentBootCount != recordedHeartbeatBootCount) {
+                                    Settings.Global.putLong(
+                                        resolver,
+                                        PreferencesManager.GLOBAL_KEY_HOOK_ALIVE_ELAPSED,
+                                        SystemClock.elapsedRealtime()
+                                    )
+                                    Settings.Global.putInt(
+                                        resolver,
+                                        PreferencesManager.GLOBAL_KEY_HOOK_ALIVE_BOOT_COUNT,
+                                        currentBootCount
+                                    )
+                                    recordedHeartbeatBootCount = currentBootCount
+                                }
+                            } catch (_: Throwable) {}
                         }
                     }
                     lastHookSettingCheckElapsed = now
@@ -436,22 +563,49 @@ class MochibunKeyHook : IXposedHookLoadPackage {
     }
 
     private fun ensureKeyHookStatusReceiver(context: Context) {
+        if (keyHookStatusReceiverRegistered) return
         synchronized(MochibunKeyHook::class.java) {
             if (keyHookStatusReceiverRegistered) return
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
-                    if (intent?.action != ACTION_REQUEST_KEY_HOOK_STATUS) return
-                    val response = Intent(ACTION_KEY_HOOK_STATUS).apply {
-                        setPackage(PACKAGE_MOCHIBUN)
-                        putExtra(
-                            MochibunSystemActions.EXTRA_KEY_HOOK_ACTIVE,
-                            isHookEnabled()
-                        )
+                    val ctx = context ?: return
+                    when (intent?.action) {
+                        ACTION_REQUEST_KEY_HOOK_STATUS -> {
+                            recordHeartbeat(ctx)
+                            val response = Intent(ACTION_KEY_HOOK_STATUS).apply {
+                                setPackage(PACKAGE_MOCHIBUN)
+                                putExtra(
+                                    MochibunSystemActions.EXTRA_KEY_HOOK_ACTIVE,
+                                    isHookEnabled()
+                                )
+                            }
+                            ctx.sendBroadcast(response)
+                        }
+                        Intent.ACTION_LOCKED_BOOT_COMPLETED -> {
+                            recordHeartbeat(ctx)
+                            requestAppStateSafe(ctx)
+                        }
+                        Intent.ACTION_BOOT_COMPLETED -> {
+                            recordHeartbeat(ctx)
+                            requestAppStateSafe(ctx)
+                            // BootReceiver may increment Settings.Global.BOOT_COUNT concurrently
+                            // with ACTION_BOOT_COMPLETED delivery; re-sync once shortly after.
+                            Handler(Looper.getMainLooper()).postDelayed(
+                                {
+                                    recordHeartbeat(ctx)
+                                    bootCompletedHeartbeatSynced = true
+                                },
+                                3_000L
+                            )
+                        }
                     }
-                    context?.sendBroadcast(response)
                 }
             }
-            val filter = IntentFilter(ACTION_REQUEST_KEY_HOOK_STATUS)
+            val filter = IntentFilter().apply {
+                addAction(ACTION_REQUEST_KEY_HOOK_STATUS)
+                addAction(Intent.ACTION_LOCKED_BOOT_COMPLETED)
+                addAction(Intent.ACTION_BOOT_COMPLETED)
+            }
             try {
                 if (android.os.Build.VERSION.SDK_INT >= 33) {
                     context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
@@ -459,11 +613,18 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                     @Suppress("DEPRECATION")
                     context.registerReceiver(receiver, filter)
                 }
+                keyHookStatusReceiverRegistered = true
             } catch (t: Throwable) {
                 XposedBridge.log("$TAG: Failed to register key hook status receiver: ${t.message}")
             }
-            keyHookStatusReceiverRegistered = true
         }
+    }
+
+    private fun requestAppStateSafe(context: Context) {
+        try {
+            sendBroadcastSafe(context, Intent(ACTION_REQUEST_CURSOR_MODE))
+            sendBroadcastSafe(context, Intent(ACTION_REQUEST_MEDIA_VOLUME_LOCK))
+        } catch (_: Throwable) {}
     }
 
     private fun broadcastCursorToggle(context: Context?, active: Boolean) {
@@ -505,6 +666,7 @@ class MochibunKeyHook : IXposedHookLoadPackage {
             if (appStateReceiverRegistered) return
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
+                    if (context != null) recordHeartbeat(context)
                     when (intent?.action) {
                         ACTION_CURSOR_MODE_CHANGED ->
                             isCursorActive = intent.getBooleanExtra(EXTRA_CURSOR_ACTIVE, false)
@@ -535,9 +697,9 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                 )
                 appStateReceiver = receiver
                 appStateReceiverRegistered = true
-                // Ask the app for its current state; it also pushes on its own start-up and on changes
-                sendBroadcastSafe(context, Intent(ACTION_REQUEST_CURSOR_MODE))
-                sendBroadcastSafe(context, Intent(ACTION_REQUEST_MEDIA_VOLUME_LOCK))
+                // Ask the app for its current state if broadcasts are already allowed;
+                // ACTION_LOCKED_BOOT_COMPLETED / ACTION_BOOT_COMPLETED also request it post-boot.
+                requestAppStateSafe(context)
             } catch (t: Throwable) {
                 XposedBridge.log("$TAG: Failed to register app state receiver: ${t.message}")
             }
@@ -844,6 +1006,72 @@ class MochibunKeyHook : IXposedHookLoadPackage {
             }
         } catch (_: Throwable) {}
         return false
+    }
+}
+
+/**
+ * Tracks per-key press ownership for [MochibunKeyHook.handleInterceptKey] so an ACTION_DOWN
+ * swallowed by Mochibun always has its repeats and matching ACTION_UP swallowed and routed
+ * consistently, while an ACTION_DOWN passed through to PhoneWindowManager always lets its repeats
+ * and matching ACTION_UP reach PhoneWindowManager / KeyCombinationManager.
+ */
+internal class InterceptKeyOwnershipTracker {
+    enum class Owner {
+        CURSOR_TOGGLE,
+        CURSOR_KEY,
+        HOME,
+        LSK,
+        BACK,
+        FUNCTION_KEY
+    }
+
+    data class OwnedPress(
+        val owner: Owner,
+        val downTime: Long,
+        val cursorKeyCode: Int = KeyEvent.KEYCODE_UNKNOWN
+    )
+
+    private val lock = Any()
+    private val activePresses = HashMap<Long, OwnedPress>(4)
+
+    private fun keyId(keyCode: Int, scanCode: Int): Long =
+        (keyCode.toLong() shl 32) or (scanCode.toLong() and 0xFFFFFFFFL)
+
+    fun markOwned(
+        keyCode: Int,
+        scanCode: Int,
+        downTime: Long,
+        owner: Owner,
+        cursorKeyCode: Int = KeyEvent.KEYCODE_UNKNOWN
+    ) {
+        synchronized(lock) {
+            activePresses[keyId(keyCode, scanCode)] = OwnedPress(owner, downTime, cursorKeyCode)
+        }
+    }
+
+    fun matchExisting(action: Int, keyCode: Int, scanCode: Int, downTime: Long): OwnedPress? {
+        synchronized(lock) {
+            val id = keyId(keyCode, scanCode)
+            val entry = activePresses[id] ?: return null
+            if (entry.downTime != downTime) return null
+            if (action != KeyEvent.ACTION_DOWN) {
+                activePresses.remove(id)
+            }
+            return entry
+        }
+    }
+
+    fun clearForUnownedFreshDown(keyCode: Int, scanCode: Int) {
+        synchronized(lock) {
+            activePresses.remove(keyId(keyCode, scanCode))
+        }
+    }
+
+    fun isOwned(keyCode: Int, scanCode: Int, downTime: Long): Boolean {
+        synchronized(lock) {
+            val entry = activePresses[keyId(keyCode, scanCode)] ?: return false
+            return entry.downTime == downTime
+        }
     }
 }
 

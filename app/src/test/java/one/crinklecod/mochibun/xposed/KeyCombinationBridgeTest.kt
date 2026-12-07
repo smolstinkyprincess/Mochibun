@@ -220,4 +220,85 @@ class KeyCombinationBridgeTest {
         assertFalse(tracker.isOwned(KeyEvent.KEYCODE_VOLUME_UP, 0L))
         assertTrue(tracker.isOwned(KeyEvent.KEYCODE_VOLUME_DOWN, 50L))
     }
+
+    @Test
+    fun interceptOwnershipSwallowsMatchingRepeatsAndUpAndClearsOnUp() {
+        val tracker = InterceptKeyOwnershipTracker()
+        tracker.markOwned(
+            keyCode = KeyEvent.KEYCODE_DPAD_UP,
+            scanCode = 103,
+            downTime = 0L,
+            owner = InterceptKeyOwnershipTracker.Owner.CURSOR_KEY,
+            cursorKeyCode = KeyEvent.KEYCODE_2
+        )
+
+        assertTrue(tracker.isOwned(KeyEvent.KEYCODE_DPAD_UP, 103, 0L))
+
+        val repeatMatch = tracker.matchExisting(
+            action = KeyEvent.ACTION_DOWN,
+            keyCode = KeyEvent.KEYCODE_DPAD_UP,
+            scanCode = 103,
+            downTime = 0L
+        )
+        assertEquals(InterceptKeyOwnershipTracker.Owner.CURSOR_KEY, repeatMatch?.owner)
+        assertEquals(KeyEvent.KEYCODE_2, repeatMatch?.cursorKeyCode)
+        assertTrue(tracker.isOwned(KeyEvent.KEYCODE_DPAD_UP, 103, 0L))
+
+        val upMatch = tracker.matchExisting(
+            action = KeyEvent.ACTION_UP,
+            keyCode = KeyEvent.KEYCODE_DPAD_UP,
+            scanCode = 103,
+            downTime = 0L
+        )
+        assertEquals(InterceptKeyOwnershipTracker.Owner.CURSOR_KEY, upMatch?.owner)
+        assertFalse(tracker.isOwned(KeyEvent.KEYCODE_DPAD_UP, 103, 0L))
+    }
+
+    @Test
+    fun unownedFreshDownClearsStaleEntryAndNeverMatchesUp() {
+        val tracker = InterceptKeyOwnershipTracker()
+        tracker.markOwned(
+            keyCode = KeyEvent.KEYCODE_BACK,
+            scanCode = 158,
+            downTime = 100L,
+            owner = InterceptKeyOwnershipTracker.Owner.BACK
+        )
+
+        // Fresh BACK DOWN outside Mochibun Home passes through to OS and clears any stale entry.
+        tracker.clearForUnownedFreshDown(KeyEvent.KEYCODE_BACK, 158)
+        assertFalse(tracker.isOwned(KeyEvent.KEYCODE_BACK, 158, 100L))
+        assertEquals(
+            null,
+            tracker.matchExisting(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 158, 200L)
+        )
+    }
+
+    @Test
+    fun interceptOwnershipIsolatesScanCodesAndChecksDownTime() {
+        val tracker = InterceptKeyOwnershipTracker()
+        tracker.markOwned(
+            keyCode = KeyEvent.KEYCODE_UNKNOWN,
+            scanCode = 62,
+            downTime = 500L,
+            owner = InterceptKeyOwnershipTracker.Owner.CURSOR_TOGGLE
+        )
+        tracker.markOwned(
+            keyCode = KeyEvent.KEYCODE_UNKNOWN,
+            scanCode = 580,
+            downTime = 600L,
+            owner = InterceptKeyOwnershipTracker.Owner.LSK
+        )
+
+        // Mismatched downTime does not match or remove the active press.
+        assertEquals(
+            null,
+            tracker.matchExisting(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_UNKNOWN, 62, 501L)
+        )
+        assertTrue(tracker.isOwned(KeyEvent.KEYCODE_UNKNOWN, 62, 500L))
+
+        val sideUp = tracker.matchExisting(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_UNKNOWN, 62, 500L)
+        assertEquals(InterceptKeyOwnershipTracker.Owner.CURSOR_TOGGLE, sideUp?.owner)
+        assertFalse(tracker.isOwned(KeyEvent.KEYCODE_UNKNOWN, 62, 500L))
+        assertTrue(tracker.isOwned(KeyEvent.KEYCODE_UNKNOWN, 580, 600L))
+    }
 }
