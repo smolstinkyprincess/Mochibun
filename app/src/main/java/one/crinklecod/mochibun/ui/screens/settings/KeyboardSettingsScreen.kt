@@ -143,10 +143,9 @@ internal fun KeyboardSettingsScreen(
     )
     var sawCenterDown by remember { mutableStateOf(false) }
 
-    // Seeded from the last-known state; only the very first open in a process reads it inline
-    // (Settings.Secure + an InputMethodManager binder call when we are not the default).
+    // Seeded from the cached state; refresh() populates the real status off the main thread.
     var imeState by remember {
-        mutableStateOf(MochibunImeStatus.lastKnownState ?: MochibunImeStatus.state(context))
+        mutableStateOf(MochibunImeStatus.lastKnownState ?: MochibunImeStatus.State.NOT_ENABLED)
     }
     var holdForDigit by remember { mutableStateOf(PreferencesManager.isImeHoldForDigitEnabled(context)) }
     var autoCommit by remember { mutableStateOf(PreferencesManager.isImeAutoCommitEnabled(context)) }
@@ -271,7 +270,18 @@ internal fun KeyboardSettingsScreen(
         }
     }
 
-    requestFocusSafely(focusRequester)
+    DisposableEffect(showSnippets) {
+        if (showSnippets) {
+            onNestedBackHandlerChanged { showSnippets = false }
+        }
+        onDispose {
+            if (showSnippets) onNestedBackHandlerChanged(null)
+        }
+    }
+
+    if (!showSnippets && !showKeyGuide) {
+        requestFocusSafely(focusRequester)
+    }
 
     SettingsScaffold(
         title = "Keyboard",
@@ -633,11 +643,12 @@ internal fun KeyboardPredictiveTextSettingsScreen(
                 val digit = getDigitFromKeyCode(native.keyCode)
                 if (digit != null && digit in 1..rows.size.coerceAtMost(MAX_JUMP_ROWS)) {
                     if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
-                        clearArmed = false
                         val targetIndex = digit - 1
+                        val targetRow = rows[targetIndex]
+                        if (targetRow != KeyboardPredictiveRowId.CLEAR_LEARNED_WORDS) clearArmed = false
                         focusedIndex = targetIndex
                         SoundEffectManager.play(context, SoundEffect.SELECT)
-                        activateRow(rows[targetIndex])
+                        activateRow(targetRow)
                     }
                     return@onPreviewKeyEvent true
                 }

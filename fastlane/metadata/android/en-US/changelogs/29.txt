@@ -1,0 +1,3 @@
+Mochibun v2.10.3 ♡
+- Fixed LSPosed key hook initialization in system_server so F4 virtual cursor, LSK/RSK soft keys, hardware remaps, and * hold Manner Mode work reliably after updates.
+- Polished D-pad navigation, dark-theme contrast, and off-main-thread backup exports.

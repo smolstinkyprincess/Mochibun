@@ -366,8 +366,14 @@ object BackupRestoreManager {
         if (theme.has("home_mascot_size")) {
             theme.requiredString("home_mascot_size", maxLength = 32)
         }
+        if (theme.has("corner_deco_stamp")) {
+            theme.requiredString("corner_deco_stamp", maxLength = 32, allowBlank = true)
+        }
         if (theme.has("home_clock_style")) {
             theme.requiredString("home_clock_style", maxLength = 32, allowBlank = true)
+        }
+        if (theme.has("show_cellular_status_icon")) {
+            theme.requiredBoolean("show_cellular_status_icon")
         }
         if (theme.has("theme_font_family")) {
             val fontFamily = theme.requiredString("theme_font_family", maxLength = 128)

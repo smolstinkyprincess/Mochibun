@@ -922,7 +922,6 @@ Lone/crinklecod/mochibun/ui/theme/ThemeKt$**;
 Lone/crinklecod/mochibun/ui/theme/ThemeKt;
 Lone/crinklecod/mochibun/ui/theme/TypeKt$**;
 Lone/crinklecod/mochibun/ui/theme/TypeKt;
-PLone/crinklecod/mochibun/MochibunApp;->newImageLoader()Lcoil/ImageLoader;
 PLone/crinklecod/mochibun/MochibunApp;->onTrimMemory(I)V
 PLone/crinklecod/mochibun/MochibunApp;->totalRamBytes()J
 PLone/crinklecod/mochibun/core/haptic/HapticManager;->vibrateTick$default(Lone/crinklecod/mochibun/core/haptic/HapticManager;Landroid/content/Context;JILjava/lang/Object;)V

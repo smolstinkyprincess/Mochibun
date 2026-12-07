@@ -92,7 +92,9 @@ class MochibunKeyHook : IXposedHookLoadPackage {
         private val dispatchVolumeTracker = VolumeKeyHoldTracker()
         private val interceptKeyOwnershipTracker = InterceptKeyOwnershipTracker()
         private val starMannerHoldTracker = StarMannerHoldTracker()
-        private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        private var mainHandler: Handler? = null
 
         @Volatile
         private var starHoldRunnable: Runnable? = null
@@ -477,7 +479,7 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                 }
             }
             starHoldRunnable = runnable
-            mainHandler.postDelayed(runnable, MANNER_MODE_HOLD_DELAY_MS)
+            mainHandlerOrNull()?.postDelayed(runnable, MANNER_MODE_HOLD_DELAY_MS)
         }
     }
 
@@ -706,7 +708,7 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                             requestAppStateSafe(ctx)
                             // BootReceiver may increment Settings.Global.BOOT_COUNT concurrently
                             // with ACTION_BOOT_COMPLETED delivery; re-sync once shortly after.
-                            Handler(Looper.getMainLooper()).postDelayed(
+                            mainHandlerOrNull()?.postDelayed(
                                 {
                                     recordHeartbeat(ctx)
                                     bootCompletedHeartbeatSynced = true
@@ -733,6 +735,14 @@ class MochibunKeyHook : IXposedHookLoadPackage {
             } catch (t: Throwable) {
                 XposedBridge.log("$TAG: Failed to register key hook status receiver: ${t.message}")
             }
+        }
+    }
+
+    private fun mainHandlerOrNull(): Handler? {
+        mainHandler?.let { return it }
+        val looper = Looper.getMainLooper() ?: return null
+        return synchronized(MochibunKeyHook::class.java) {
+            mainHandler ?: Handler(looper).also { mainHandler = it }
         }
     }
 
@@ -805,12 +815,23 @@ class MochibunKeyHook : IXposedHookLoadPackage {
                     addAction(ACTION_MEDIA_VOLUME_LOCK_CHANGED)
                     addAction(MochibunSystemActions.ACTION_INPUT_ACTIVE_CHANGED)
                 }
-                context.registerReceiver(
-                    receiver,
-                    filter,
-                    MochibunSystemActions.CURSOR_MODE_SYNC_PERMISSION,
-                    null
-                )
+                if (android.os.Build.VERSION.SDK_INT >= 33) {
+                    context.registerReceiver(
+                        receiver,
+                        filter,
+                        MochibunSystemActions.CURSOR_MODE_SYNC_PERMISSION,
+                        null,
+                        Context.RECEIVER_EXPORTED
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.registerReceiver(
+                        receiver,
+                        filter,
+                        MochibunSystemActions.CURSOR_MODE_SYNC_PERMISSION,
+                        null
+                    )
+                }
                 appStateReceiver = receiver
                 appStateReceiverRegistered = true
                 // Ask the app for its current state if broadcasts are already allowed;
@@ -1002,7 +1023,7 @@ class MochibunKeyHook : IXposedHookLoadPackage {
     }
 
     private fun cancelStarHoldRunnableOnly() {
-        starHoldRunnable?.let { mainHandler.removeCallbacks(it) }
+        starHoldRunnable?.let { mainHandler?.removeCallbacks(it) }
         starHoldRunnable = null
     }
 

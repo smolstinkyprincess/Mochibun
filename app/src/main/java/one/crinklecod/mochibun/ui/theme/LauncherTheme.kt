@@ -10,7 +10,6 @@ import androidx.compose.ui.graphics.toArgb
 
 import one.crinklecod.mochibun.data.model.CardBorderStyle
 import one.crinklecod.mochibun.data.repository.ExternalThemeManager
-import one.crinklecod.mochibun.ui.theme.*
 
 /**
  * Unified color scheme model representing the 5 cohesive custom pastel palettes:

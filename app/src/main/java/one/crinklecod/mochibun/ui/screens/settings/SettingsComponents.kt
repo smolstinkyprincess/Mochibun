@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,6 +68,7 @@ import one.crinklecod.mochibun.ui.components.softGlowFocus
 import one.crinklecod.mochibun.ui.dialogs.PixelRibbonBow
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
+import one.crinklecod.mochibun.ui.theme.destructiveColor
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 
@@ -318,6 +320,10 @@ internal fun ScrollToFocusedItem(
 }
 
 private val SettingsCardShape = RoundedCornerShape(22.dp)
+private val SettingsRowShape = RoundedCornerShape(14.dp)
+private val SettingsActionShape = RoundedCornerShape(12.dp)
+private val SettingsIconBadgeShape = RoundedCornerShape(10.dp)
+private val SettingsBadgeShape = RoundedCornerShape(8.dp)
 
 /**
  * Themed settings card container with rounded corners (22.dp) and category pill.
@@ -343,7 +349,7 @@ fun SettingsCard(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(SettingsBadgeShape)
                     .background(ActiveTheme.surfaceTint.copy(alpha = if (focused) 0.6f else 0.35f))
                     .border(
                         width = 1.dp,
@@ -352,7 +358,7 @@ fun SettingsCard(
                         } else {
                             ActiveTheme.cardBorder.copy(alpha = 0.6f)
                         },
-                        shape = RoundedCornerShape(8.dp)
+                        shape = SettingsBadgeShape
                     )
                     .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
@@ -418,7 +424,6 @@ fun SettingsNavigationRow(
     onClick: () -> Unit
 ) {
     val focused = isFocused.unlessBackPillFocused()
-    val shape = RoundedCornerShape(14.dp)
     val bg = if (focused) ActiveTheme.surfaceTint.copy(alpha = 0.35f) else Color.Transparent
 
     Row(
@@ -426,8 +431,8 @@ fun SettingsNavigationRow(
             .fillMaxWidth()
             .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = focused, cornerRadius = 14.dp)
-            .clip(shape)
-            .background(bg, shape)
+            .clip(SettingsRowShape)
+            .background(bg, SettingsRowShape)
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -436,9 +441,9 @@ fun SettingsNavigationRow(
         Box(
             modifier = Modifier
                 .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(SettingsIconBadgeShape)
                 .background(ActiveTheme.surfaceTint.copy(alpha = 0.45f))
-                .border(1.dp, ActiveTheme.cardBorder, RoundedCornerShape(10.dp)),
+                .border(1.dp, ActiveTheme.cardBorder, SettingsIconBadgeShape),
             contentAlignment = Alignment.Center
         ) {
             if (docomoIndex != null) {
@@ -514,7 +519,6 @@ fun SettingsToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val focused = isFocused.unlessBackPillFocused()
-    val shape = RoundedCornerShape(14.dp)
     val bg = if (focused) ActiveTheme.surfaceTint.copy(alpha = 0.35f) else Color.Transparent
 
     Row(
@@ -522,8 +526,8 @@ fun SettingsToggleRow(
             .fillMaxWidth()
             .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = focused, cornerRadius = 14.dp)
-            .clip(shape)
-            .background(bg, shape)
+            .clip(SettingsRowShape)
+            .background(bg, SettingsRowShape)
             .clickable { onCheckedChange(!checked) }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -611,7 +615,6 @@ fun SettingsStepperRow(
     onIncrement: () -> Unit
 ) {
     val focused = isFocused.unlessBackPillFocused()
-    val shape = RoundedCornerShape(14.dp)
     val bg = if (focused) ActiveTheme.surfaceTint.copy(alpha = 0.35f) else Color.Transparent
 
     Row(
@@ -619,8 +622,8 @@ fun SettingsStepperRow(
             .fillMaxWidth()
             .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = focused, cornerRadius = 14.dp)
-            .clip(shape)
-            .background(bg, shape)
+            .clip(SettingsRowShape)
+            .background(bg, SettingsRowShape)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -685,9 +688,9 @@ fun SettingsStepperRow(
             Box(
                 modifier = Modifier
                     .widthIn(max = 120.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(SettingsBadgeShape)
                     .background(ActiveTheme.surfaceTint.copy(alpha = 0.45f))
-                    .border(1.dp, ActiveTheme.cardBorder, RoundedCornerShape(8.dp))
+                    .border(1.dp, ActiveTheme.cardBorder, SettingsBadgeShape)
                     .clickable { onIncrement() }
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center
@@ -739,7 +742,6 @@ fun SettingsTextInputRow(
     onClick: () -> Unit
 ) {
     val focused = isFocused.unlessBackPillFocused()
-    val shape = RoundedCornerShape(14.dp)
     val bg = if (focused) ActiveTheme.surfaceTint.copy(alpha = 0.35f) else Color.Transparent
 
     Row(
@@ -747,8 +749,8 @@ fun SettingsTextInputRow(
             .fillMaxWidth()
             .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = focused, cornerRadius = 14.dp)
-            .clip(shape)
-            .background(bg, shape)
+            .clip(SettingsRowShape)
+            .background(bg, SettingsRowShape)
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -788,9 +790,9 @@ fun SettingsTextInputRow(
             Box(
                 modifier = Modifier
                     .widthIn(max = 120.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(SettingsBadgeShape)
                     .background(ActiveTheme.surfaceTint.copy(alpha = 0.45f))
-                    .border(1.dp, ActiveTheme.cardBorder, RoundedCornerShape(8.dp))
+                    .border(1.dp, ActiveTheme.cardBorder, SettingsBadgeShape)
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -819,14 +821,13 @@ fun SettingsInfoRow(
     isFocused: Boolean = false
 ) {
     val focused = isFocused.unlessBackPillFocused()
-    val shape = RoundedCornerShape(14.dp)
     val bg = if (focused) ActiveTheme.surfaceTint.copy(alpha = 0.35f) else Color.Transparent
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(bg, shape)
+            .clip(SettingsRowShape)
+            .background(bg, SettingsRowShape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -868,14 +869,14 @@ fun SettingsActionRow(
     onClick: () -> Unit
 ) {
     val focused = isFocused.unlessBackPillFocused()
-    val shape = RoundedCornerShape(12.dp)
+    val isDarkTheme = ActiveTheme.current.bgColor.luminance() < 0.5f
     val bg = when {
-        focused && isDestructive -> Color(0xFFFFEBEE)
+        focused && isDestructive -> destructiveColor.copy(alpha = if (isDarkTheme) 0.28f else 0.16f)
         focused -> ActiveTheme.surfaceTint.copy(alpha = 0.45f)
         else -> Color.Transparent
     }
     val contentColor = when {
-        isDestructive -> Color(0xFFD32F2F)
+        isDestructive -> if (isDarkTheme) Color(0xFFFF8AB4) else destructiveColor
         focused -> ActiveTheme.accentDeep
         else -> ActiveTheme.textPrimary
     }
@@ -885,12 +886,12 @@ fun SettingsActionRow(
             .fillMaxWidth()
             .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = focused, cornerRadius = 12.dp)
-            .clip(shape)
-            .background(bg, shape)
+            .clip(SettingsActionShape)
+            .background(bg, SettingsActionShape)
             .border(
                 width = 1.dp,
                 color = if (focused) Color.Transparent else ActiveTheme.cardBorder.copy(alpha = 0.6f),
-                shape = shape
+                shape = SettingsActionShape
             )
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 7.dp),

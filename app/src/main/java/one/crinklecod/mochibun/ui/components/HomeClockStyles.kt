@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -296,6 +298,9 @@ private fun PixelHomeClock(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = theme.greetingColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(bottom = 7.dp)
                     )
                 }
@@ -323,7 +328,10 @@ private fun PixelHomeClock(
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
             color = theme.greetingColor,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -419,6 +427,8 @@ private fun FlipClockTile(
         }
     }
 
+    val isFlipping by remember { derivedStateOf { flipAngle.value != 0f } }
+
     Box(
         modifier = Modifier
             .size(width = 64.dp, height = 56.dp)
@@ -460,7 +470,7 @@ private fun FlipClockTile(
             contentAlignment = Alignment.Center
         ) {
             // Only draw the flipping top half while animating so static frames do zero extra work
-            if (flipAngle.value != 0f) {
+            if (isFlipping) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -635,15 +645,14 @@ private fun RetroLcdHomeClock(snapshot: HomeClockSnapshot) {
                         val botDot = Offset(colonX, digitH * 0.68f)
 
                         onDrawBehind {
-                            val masks = intArrayOf(
-                                segmentMaskForChar(d0),
-                                segmentMaskForChar(d1),
-                                segmentMaskForChar(d2),
-                                segmentMaskForChar(d3)
-                            )
                             for (digitIdx in 0..3) {
                                 val segs = allSegments[digitIdx]
-                                val mask = masks[digitIdx]
+                                val mask = when (digitIdx) {
+                                    0 -> segmentMaskForChar(d0)
+                                    1 -> segmentMaskForChar(d1)
+                                    2 -> segmentMaskForChar(d2)
+                                    else -> segmentMaskForChar(d3)
+                                }
                                 for (segIdx in 0..6) {
                                     val active = (mask and (1 shl segIdx)) != 0
                                     drawPath(
@@ -735,6 +744,9 @@ private fun DecoBowHomeClock(snapshot: HomeClockSnapshot) {
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = accentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(bottom = 5.dp)
                         )
                     }
@@ -745,7 +757,10 @@ private fun DecoBowHomeClock(snapshot: HomeClockSnapshot) {
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = accentColor,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

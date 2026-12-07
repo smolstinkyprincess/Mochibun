@@ -1538,7 +1538,17 @@ internal fun AppearanceGreetingTickerSettingsScreen(
 
         if (isEditingName) {
             val nameInputRequester = remember { FocusRequester() }
+            val buttonBarRequester = remember { FocusRequester() }
+            // 0 = text field, 1 = Save, 2 = Cancel
+            var focusedArea by remember { mutableIntStateOf(0) }
+            var dialogSawCenterDown by remember { mutableStateOf(false) }
             requestFocusSafely(nameInputRequester)
+
+            fun saveGreetingName() {
+                PreferencesManager.setCustomUserName(context, tempNameInput.trim())
+                customName = tempNameInput.trim()
+                isEditingName = false
+            }
 
             BasicAlertDialog(
                 onDismissRequest = { isEditingName = false },
@@ -1555,7 +1565,55 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                         )
                         .clip(RoundedCornerShape(22.dp))
                         .background(ActiveTheme.container)
-                        .padding(16.dp),
+                        .padding(16.dp)
+                        .onPreviewKeyEvent { event ->
+                            val keyCode = event.nativeKeyEvent.keyCode
+                            if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                                if (event.type == KeyEventType.KeyUp) {
+                                    SoundEffectManager.play(context, SoundEffect.BACK)
+                                    isEditingName = false
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                            if (focusedArea == 0) {
+                                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.type == KeyEventType.KeyDown) {
+                                    focusedArea = 1
+                                    runCatching { buttonBarRequester.requestFocus() }
+                                    SoundEffectManager.play(context, SoundEffect.NAV)
+                                    return@onPreviewKeyEvent true
+                                }
+                                return@onPreviewKeyEvent false
+                            }
+                            when {
+                                keyCode == KeyEvent.KEYCODE_DPAD_UP -> {
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        focusedArea = 0
+                                        runCatching { nameInputRequester.requestFocus() }
+                                        SoundEffectManager.play(context, SoundEffect.NAV)
+                                    }
+                                    true
+                                }
+                                keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        focusedArea = if (focusedArea == 1) 2 else 1
+                                        SoundEffectManager.play(context, SoundEffect.NAV)
+                                    }
+                                    true
+                                }
+                                isCenterActivateKey(keyCode) -> {
+                                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                        dialogSawCenterDown = true
+                                        SoundEffectManager.play(context, SoundEffect.CLICK)
+                                    } else if (event.type == KeyEventType.KeyUp && dialogSawCenterDown) {
+                                        dialogSawCenterDown = false
+                                        SoundEffectManager.play(context, SoundEffect.SELECT)
+                                        if (focusedArea == 1) saveGreetingName() else isEditingName = false
+                                    }
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -1572,7 +1630,11 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(ActiveTheme.surfaceTint.copy(alpha = 0.35f))
-                            .border(1.5.dp, ActiveTheme.selectionGlow, RoundedCornerShape(12.dp))
+                            .border(
+                                width = if (focusedArea == 0) 2.dp else 1.dp,
+                                color = if (focusedArea == 0) ActiveTheme.selectionGlow else ActiveTheme.cardBorder,
+                                shape = RoundedCornerShape(12.dp)
+                            )
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .focusRequester(nameInputRequester),
                         textStyle = TextStyle(
@@ -1583,30 +1645,25 @@ internal fun AppearanceGreetingTickerSettingsScreen(
                         singleLine = true,
                         cursorBrush = SolidColor(ActiveTheme.accentDeep),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            PreferencesManager.setCustomUserName(context, tempNameInput.trim())
-                            customName = tempNameInput.trim()
-                            isEditingName = false
-                        })
+                        keyboardActions = KeyboardActions(onDone = { saveGreetingName() })
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(buttonBarRequester)
+                            .focusable(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SettingsActionRow(
                             title = "Save",
-                            isFocused = true,
+                            isFocused = focusedArea == 1,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                PreferencesManager.setCustomUserName(context, tempNameInput.trim())
-                                customName = tempNameInput.trim()
-                                isEditingName = false
-                            }
+                            onClick = { saveGreetingName() }
                         )
                         SettingsActionRow(
                             title = "Cancel",
-                            isFocused = false,
+                            isFocused = focusedArea == 2,
                             modifier = Modifier.weight(1f),
                             onClick = { isEditingName = false }
                         )
@@ -2046,6 +2103,7 @@ internal fun AppearanceWidgetsCardsSettingsScreen(
                         SoundEffectManager.play(context, SoundEffect.CLICK)
                     } else if (event.type == KeyEventType.KeyUp && sawCenterDown) {
                         sawCenterDown = false
+                        SoundEffectManager.play(context, SoundEffect.SELECT)
                         rows.getOrNull(focusedIndex)?.let(::activateRow)
                     }
                     return@onPreviewKeyEvent true
@@ -2055,6 +2113,7 @@ internal fun AppearanceWidgetsCardsSettingsScreen(
                     if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
                         val targetIndex = digit - 1
                         focusedIndex = targetIndex
+                        SoundEffectManager.play(context, SoundEffect.SELECT)
                         activateRow(rows[targetIndex])
                     }
                     return@onPreviewKeyEvent true

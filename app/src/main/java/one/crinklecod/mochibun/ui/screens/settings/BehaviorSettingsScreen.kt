@@ -23,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -132,6 +133,7 @@ internal fun BehaviorSettingsScreen(
     onOpenHiddenApps: (() -> Unit)?,
     onCreateFolderClick: (() -> Unit)?,
     onOpenClamshellLid: () -> Unit = {},
+    onNestedBackHandlerChanged: ((() -> Unit)?) -> Unit = {},
     initialFocusedIndex: Int = 0,
     onFocusedIndexChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier
@@ -154,6 +156,17 @@ internal fun BehaviorSettingsScreen(
     val j2meAutoSyncOnLaunch by PreferencesManager.isJ2meAutoSyncOnLaunchEnabled.collectAsState()
     var showJ2meFolderOptions by remember { mutableStateOf(false) }
     var showJ2meTemplateDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(showJ2meFolderOptions, showJ2meTemplateDialog) {
+        onNestedBackHandlerChanged(
+            when {
+                showJ2meFolderOptions -> ({ showJ2meFolderOptions = false })
+                showJ2meTemplateDialog -> ({ showJ2meTemplateDialog = false })
+                else -> null
+            }
+        )
+        onDispose { onNestedBackHandlerChanged(null) }
+    }
 
     val j2meFolderDisplayName by produceState<String?>(initialValue = null, j2meFolderUri) {
         value = if (j2meFolderUri.isNullOrBlank()) {
@@ -998,6 +1011,7 @@ private fun J2meTemplateSyncDialog(
 internal fun ClamshellLidSettingsScreen(
     onBack: () -> Unit,
     onOpenLidLedStudio: () -> Unit = {},
+    onNestedBackHandlerChanged: ((() -> Unit)?) -> Unit = {},
     initialFocusedIndex: Int = 0,
     onFocusedIndexChange: (Int) -> Unit = {},
     modifier: Modifier = Modifier
@@ -1008,6 +1022,13 @@ internal fun ClamshellLidSettingsScreen(
     var focusedIndex by rememberSettingsFocusIndex(initialFocusedIndex, onFocusedIndexChange)
     var sawCenterDown by remember { mutableStateOf(false) }
     var showLidLedColorPicker by remember { mutableStateOf(false) }
+
+    DisposableEffect(showLidLedColorPicker) {
+        onNestedBackHandlerChanged(
+            if (showLidLedColorPicker) ({ showLidLedColorPicker = false }) else null
+        )
+        onDispose { onNestedBackHandlerChanged(null) }
+    }
 
     val lidAction by PreferencesManager.lidOpenAction.collectAsState()
     val lidLed by PreferencesManager.isLidLedEnabled.collectAsState()

@@ -15,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -35,6 +34,7 @@ import one.crinklecod.mochibun.ui.components.getDigitFromKeyCode
 import one.crinklecod.mochibun.ui.dialogs.isCenterActivateKey
 import one.crinklecod.mochibun.ui.dialogs.requestFocusSafely
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
+import one.crinklecod.mochibun.ui.theme.destructiveColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,13 +78,22 @@ internal fun BackupRestoreSettingsScreen(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                    BackupRestoreManager.exportBackup(context, outputStream)
+            scope.launch {
+                try {
+                    val exported = withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+                            BackupRestoreManager.exportBackup(context, outputStream)
+                            true
+                        } ?: false
+                    }
+                    statusMessage = if (exported) {
+                        "Backup exported successfully! ♡"
+                    } else {
+                        "Export failed: could not open output file."
+                    }
+                } catch (e: Exception) {
+                    statusMessage = "Export failed: ${e.message}"
                 }
-                statusMessage = "Backup exported successfully! ♡"
-            } catch (e: Exception) {
-                statusMessage = "Export failed: ${e.message}"
             }
         }
     }
@@ -140,9 +149,17 @@ internal fun BackupRestoreSettingsScreen(
         }
     }
 
+    val dismissResetConfirm: () -> Unit = remember {
+        { showResetConfirmDialog = false }
+    }
+
     SideEffect {
         onPreviewDialogBackHandlerChanged(
-            if (pendingBackupPreview != null) dismissBackupPreview else null
+            when {
+                pendingBackupPreview != null -> dismissBackupPreview
+                showResetConfirmDialog -> dismissResetConfirm
+                else -> null
+            }
         )
     }
 
@@ -150,7 +167,9 @@ internal fun BackupRestoreSettingsScreen(
         onDispose { onPreviewDialogBackHandlerChanged(null) }
     }
 
-    requestFocusSafely(focusRequester)
+    if (pendingBackupPreview == null && !showResetConfirmDialog) {
+        requestFocusSafely(focusRequester)
+    }
 
     SettingsScaffold(
         title = "Backup & Restore",
@@ -293,29 +312,14 @@ internal fun BackupRestoreSettingsScreen(
     }
 
     if (showResetConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirmDialog = false },
-            title = { Text("Reset to Factory Defaults", fontWeight = FontWeight.Bold, color = ActiveTheme.accentDeep) },
-            text = { Text("Are you sure you want to reset all Mochibun settings, layout, folders, and key remaps back to factory defaults?", color = ActiveTheme.textPrimary) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        BackupRestoreManager.resetToDefaults(context)
-                        onSettingsRestored?.invoke()
-                        showResetConfirmDialog = false
-                        statusMessage = "Reset to factory defaults completed."
-                    }
-                ) {
-                    Text("Reset", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold)
-                }
+        FactoryResetConfirmationDialog(
+            onConfirm = {
+                BackupRestoreManager.resetToDefaults(context)
+                onSettingsRestored?.invoke()
+                showResetConfirmDialog = false
+                statusMessage = "Reset to factory defaults completed."
             },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirmDialog = false }) {
-                    Text("Cancel", color = ActiveTheme.textPrimary)
-                }
-            },
-            containerColor = ActiveTheme.container,
-            shape = RoundedCornerShape(20.dp)
+            onDismiss = dismissResetConfirm
         )
     }
 
@@ -403,6 +407,105 @@ private fun BackupPreviewConfirmationDialog(
                 )
             ) {
                 Text("Restore Now", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (focusedButton == 1) ActiveTheme.accentDeep else ActiveTheme.surfaceTint,
+                    contentColor = if (focusedButton == 1) Color.White else ActiveTheme.textPrimary
+                ),
+                modifier = Modifier.border(
+                    width = if (focusedButton == 1) 2.dp else 1.dp,
+                    color = if (focusedButton == 1) ActiveTheme.selectionGlow else ActiveTheme.cardBorder,
+                    shape = RoundedCornerShape(14.dp)
+                )
+            ) {
+                Text("Cancel")
+            }
+        },
+        containerColor = ActiveTheme.container,
+        shape = RoundedCornerShape(22.dp)
+    )
+}
+
+@Composable
+private fun FactoryResetConfirmationDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val focusRequester = remember { FocusRequester() }
+    // Default focus on Cancel (1) so an accidental double-Center press doesn't wipe settings.
+    var focusedButton by remember { mutableIntStateOf(1) }
+    var sawCenterDown by remember { mutableStateOf(false) }
+
+    requestFocusSafely(focusRequester)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                val keyCode = event.nativeKeyEvent.keyCode
+                if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        SoundEffectManager.play(context, SoundEffect.BACK)
+                        onDismiss()
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+                    keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                    keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                    keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                ) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        focusedButton = 1 - focusedButton
+                        SoundEffectManager.play(context, SoundEffect.NAV)
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (isCenterActivateKey(keyCode)) {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        sawCenterDown = true
+                        SoundEffectManager.play(context, SoundEffect.CLICK)
+                    } else if (event.type == KeyEventType.KeyUp && sawCenterDown) {
+                        sawCenterDown = false
+                        SoundEffectManager.play(context, SoundEffect.SELECT)
+                        if (focusedButton == 0) onConfirm() else onDismiss()
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                false
+            },
+        title = {
+            Text("Reset to Factory Defaults", fontWeight = FontWeight.Bold, color = ActiveTheme.accentDeep)
+        },
+        text = {
+            Text(
+                "Are you sure you want to reset all Mochibun settings, layout, folders, and key remaps back to factory defaults?",
+                color = ActiveTheme.textPrimary
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (focusedButton == 0) destructiveColor else ActiveTheme.surfaceTint,
+                    contentColor = if (focusedButton == 0) Color.White else destructiveColor
+                ),
+                modifier = Modifier.border(
+                    width = if (focusedButton == 0) 2.dp else 1.dp,
+                    color = if (focusedButton == 0) ActiveTheme.selectionGlow else ActiveTheme.cardBorder,
+                    shape = RoundedCornerShape(14.dp)
+                )
+            ) {
+                Text("Reset", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

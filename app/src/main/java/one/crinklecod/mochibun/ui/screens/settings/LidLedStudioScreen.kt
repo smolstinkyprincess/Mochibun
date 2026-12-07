@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -140,6 +141,8 @@ internal fun LidLedStudioScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     var draft by remember { mutableStateOf<LidLedAnimation?>(null) }
     var rulesOpen by remember { mutableStateOf(false) }
+    var editorBackOverride by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var rulesBackOverride by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     LaunchedEffect(refreshKey) {
         withContext(Dispatchers.IO) {
@@ -155,13 +158,13 @@ internal fun LidLedStudioScreen(
         }
     }
 
-    // The hub owns Back; while the editor or the rules list is open, Back returns to the library
+    // The hub owns Back; inner dialogs (e.g. rename dialog) close first before exiting the editor/rules
     val editorOpen = draft != null
-    DisposableEffect(editorOpen, rulesOpen) {
+    DisposableEffect(editorOpen, rulesOpen, editorBackOverride, rulesBackOverride) {
         onNestedBackHandlerChanged(
             when {
-                editorOpen -> ({ draft = null })
-                rulesOpen -> ({ rulesOpen = false })
+                editorOpen -> editorBackOverride ?: { draft = null }
+                rulesOpen -> rulesBackOverride ?: { rulesOpen = false }
                 else -> null
             }
         )
@@ -178,6 +181,7 @@ internal fun LidLedStudioScreen(
             animations = animations,
             onBack = { rulesOpen = false },
             focusRequester = focusRequester,
+            onNestedBackHandlerChanged = { rulesBackOverride = it },
             modifier = modifier
         )
     } else if (currentDraft == null) {
@@ -225,6 +229,7 @@ internal fun LidLedStudioScreen(
                 refreshKey++
             },
             focusRequester = focusRequester,
+            onNestedBackHandlerChanged = { editorBackOverride = it },
             modifier = modifier
         )
     }
@@ -251,6 +256,7 @@ private fun LidLedLibrary(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     // Row 0 = Create / Import, row 1 = Community packs link, row 2 = Per-App LED Rules,
     // row 3 = classic shimmer, rows 4.. = animations
     var focusedRow by remember { mutableIntStateOf(0) }
@@ -360,6 +366,10 @@ private fun LidLedLibrary(
         SoundEffectManager.play(context, SoundEffect.NAV)
     }
 
+    ScrollToFocusedItem(listState) {
+        if (focusedRow < FIRST_ANIM_ROW) focusedRow else FIRST_ANIM_ROW + animIndexOf(focusedRow)
+    }
+
     SettingsScaffold(
         title = "Lid LED Studio",
         showBack = true,
@@ -407,6 +417,7 @@ private fun LidLedLibrary(
             }
     ) {
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(top = 48.dp, bottom = 72.dp, start = 14.dp, end = 14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
@@ -622,6 +633,7 @@ private fun LidLedStepMaker(
     onClose: () -> Unit,
     onSaved: () -> Unit,
     focusRequester: FocusRequester,
+    onNestedBackHandlerChanged: ((() -> Unit)?) -> Unit,
     modifier: Modifier
 ) {
     val context = LocalContext.current
@@ -640,6 +652,16 @@ private fun LidLedStepMaker(
     var previewFrame by remember { mutableIntStateOf(0) }
     var editingName by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+
+    // Back while renaming closes only the rename dialog and preserves the draft.
+    DisposableEffect(editingName) {
+        onNestedBackHandlerChanged(if (editingName) ({ editingName = false }) else null)
+        onDispose { onNestedBackHandlerChanged(null) }
+    }
+
+    if (!editingName) {
+        requestFocusSafely(focusRequester)
+    }
 
     fun currentAnimation(): LidLedAnimation =
         initial.copy(name = name, steps = steps.map { LidLedStep(it) }).sanitized()
@@ -915,7 +937,11 @@ private fun LidLedStepMaker(
 
     if (editingName) {
         val nameRequester = remember { FocusRequester() }
+        val buttonBarRequester = remember { FocusRequester() }
         var input by remember { mutableStateOf(name) }
+        // 0 = text field, 1 = Save, 2 = Cancel
+        var focusedArea by remember { mutableIntStateOf(0) }
+        var dialogSawCenterDown by remember { mutableStateOf(false) }
         requestFocusSafely(nameRequester)
         fun commit() {
             name = input.trim().take(LidLedAnimation.MAX_NAME_LENGTH).ifBlank { "Custom Wave ♡" }
@@ -931,7 +957,55 @@ private fun LidLedStepMaker(
                     .clip(RoundedCornerShape(22.dp))
                     .background(ActiveTheme.container)
                     .border(1.5.dp, ActiveTheme.cardBorder, RoundedCornerShape(22.dp))
-                    .padding(16.dp),
+                    .padding(16.dp)
+                    .onPreviewKeyEvent { event ->
+                        val keyCode = event.nativeKeyEvent.keyCode
+                        if (keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                            if (event.type == KeyEventType.KeyUp) {
+                                SoundEffectManager.play(context, SoundEffect.BACK)
+                                editingName = false
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        if (focusedArea == 0) {
+                            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.type == KeyEventType.KeyDown) {
+                                focusedArea = 1
+                                runCatching { buttonBarRequester.requestFocus() }
+                                SoundEffectManager.play(context, SoundEffect.NAV)
+                                return@onPreviewKeyEvent true
+                            }
+                            return@onPreviewKeyEvent false
+                        }
+                        when {
+                            keyCode == KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (event.type == KeyEventType.KeyDown) {
+                                    focusedArea = 0
+                                    runCatching { nameRequester.requestFocus() }
+                                    SoundEffectManager.play(context, SoundEffect.NAV)
+                                }
+                                true
+                            }
+                            keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                if (event.type == KeyEventType.KeyDown) {
+                                    focusedArea = if (focusedArea == 1) 2 else 1
+                                    SoundEffectManager.play(context, SoundEffect.NAV)
+                                }
+                                true
+                            }
+                            isCenterActivateKey(keyCode) -> {
+                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                    dialogSawCenterDown = true
+                                    SoundEffectManager.play(context, SoundEffect.CLICK)
+                                } else if (event.type == KeyEventType.KeyUp && dialogSawCenterDown) {
+                                    dialogSawCenterDown = false
+                                    SoundEffectManager.play(context, SoundEffect.SELECT)
+                                    if (focusedArea == 1) commit() else editingName = false
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -948,7 +1022,11 @@ private fun LidLedStepMaker(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(ActiveTheme.surfaceTint.copy(alpha = 0.35f))
-                        .border(1.5.dp, ActiveTheme.selectionGlow, RoundedCornerShape(12.dp))
+                        .border(
+                            width = if (focusedArea == 0) 2.dp else 1.dp,
+                            color = if (focusedArea == 0) ActiveTheme.selectionGlow else ActiveTheme.cardBorder,
+                            shape = RoundedCornerShape(12.dp)
+                        )
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                         .focusRequester(nameRequester),
                     textStyle = TextStyle(
@@ -962,11 +1040,22 @@ private fun LidLedStepMaker(
                     keyboardActions = KeyboardActions(onDone = { commit() })
                 )
                 Spacer(modifier = Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    SettingsActionRow(title = "Save", isFocused = true, modifier = Modifier.weight(1f), onClick = { commit() })
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(buttonBarRequester)
+                        .focusable()
+                ) {
+                    SettingsActionRow(
+                        title = "Save",
+                        isFocused = focusedArea == 1,
+                        modifier = Modifier.weight(1f),
+                        onClick = { commit() }
+                    )
                     SettingsActionRow(
                         title = "Cancel",
-                        isFocused = false,
+                        isFocused = focusedArea == 2,
                         modifier = Modifier.weight(1f),
                         onClick = { editingName = false }
                     )

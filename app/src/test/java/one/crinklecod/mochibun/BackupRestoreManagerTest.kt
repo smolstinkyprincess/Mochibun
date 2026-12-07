@@ -506,6 +506,32 @@ class BackupRestoreManagerTest {
         )
     }
 
+    @Test
+    fun optionalCornerDecoAndCellularFieldsValidateTypesAndAllowOmission() {
+        // Legacy backups omitting both v2.10.x fields must still pass validation cleanly.
+        val legacy = validBackupJson()
+        assertTrue(BackupRestoreManager.previewBackupJson(legacy.toString()).isSuccess)
+
+        // Valid types pass validation.
+        val valid = validBackupJson().apply {
+            getJSONObject("theme")
+                .put("corner_deco_stamp", "ribbon")
+                .put("show_cellular_status_icon", false)
+        }
+        assertTrue(BackupRestoreManager.previewBackupJson(valid.toString()).isSuccess)
+
+        // Malformed types fail validation cleanly.
+        val badStamp = validBackupJson().apply {
+            getJSONObject("theme").put("corner_deco_stamp", 12345)
+        }
+        assertTrue(BackupRestoreManager.previewBackupJson(badStamp.toString()).isFailure)
+
+        val badCellular = validBackupJson().apply {
+            getJSONObject("theme").put("show_cellular_status_icon", "not_a_boolean")
+        }
+        assertTrue(BackupRestoreManager.previewBackupJson(badCellular.toString()).isFailure)
+    }
+
     private fun validBackupJson(): JSONObject = JSONObject()
         .put("version", BackupRestoreManager.CURRENT_BACKUP_VERSION)
         .put("timestamp", 1_700_000_000_000L)

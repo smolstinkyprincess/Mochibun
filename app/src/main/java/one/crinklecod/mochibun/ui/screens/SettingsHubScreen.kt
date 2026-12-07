@@ -342,6 +342,7 @@ fun SettingsHubScreen(
                 onOpenHiddenApps = onOpenHiddenApps,
                 onCreateFolderClick = onCreateFolderClick,
                 onOpenClamshellLid = { navState.navigateTo(SettingsDestination.ClamshellLid) },
+                onNestedBackHandlerChanged = { navState.setNestedBackHandler("behavior_dialog", it) },
                 initialFocusedIndex = navState.initialFocusFor(destination),
                 onFocusedIndexChange = { navState.saveFocusIfActive(destination, it) },
                 modifier = settingsModifier
@@ -351,6 +352,7 @@ fun SettingsHubScreen(
             ClamshellLidSettingsScreen(
                 onBack = { navState.popDestination(onClose) },
                 onOpenLidLedStudio = { navState.navigateTo(SettingsDestination.LidLedStudio) },
+                onNestedBackHandlerChanged = { navState.setNestedBackHandler("clamshell_lid_dialog", it) },
                 initialFocusedIndex = navState.initialFocusFor(destination),
                 onFocusedIndexChange = { navState.saveFocusIfActive(destination, it) },
                 modifier = settingsModifier
@@ -493,7 +495,9 @@ private fun SettingsHubRootScreen(
                 ) {
                     if (event.type == KeyEventType.KeyDown) {
                         val current = focusedIndex()
-                        onFocusedIndexChange(if (native.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        val isPrev = native.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                            native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                        onFocusedIndexChange(if (isPrev) {
                             if (current > 0) current - 1 else totalItems - 1
                         } else {
                             if (current < totalItems - 1) current + 1 else 0

@@ -171,17 +171,6 @@ fun HardwareButtonsDialog(
     var selectedRowIndex by remember { mutableIntStateOf(0) }
     var sawCenterDown by remember { mutableStateOf(false) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "keypad_remap_pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "remap_pulse_scale"
-    )
-
     fun loadKeyConfig(keyCode: Int, scanCode: Int) {
         val cfg = HardwareRemapManager.getButtonActionConfigForKey(context, keyCode, scanCode)
         singleAction = cfg.singlePressAction
@@ -452,12 +441,28 @@ fun HardwareButtonsDialog(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
+                val pulseScaleState = if (isListening) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "keypad_remap_pulse")
+                    infiniteTransition.animateFloat(
+                        initialValue = 0.96f,
+                        targetValue = 1.04f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(800, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "remap_pulse_scale"
+                    )
+                } else {
+                    null
+                }
+
                 Box(
                     modifier = Modifier
                         .size(54.dp)
                         .graphicsLayer {
-                            scaleX = if (isListening) pulseScale else 1f
-                            scaleY = if (isListening) pulseScale else 1f
+                            val s = pulseScaleState?.value ?: 1f
+                            scaleX = s
+                            scaleY = s
                         },
                     contentAlignment = Alignment.Center
                 ) {

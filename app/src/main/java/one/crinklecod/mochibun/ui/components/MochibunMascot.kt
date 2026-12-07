@@ -170,7 +170,7 @@ fun MochibunMascot(
 
     val isBounce = isBooped || internalBounce
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isBounce) 1.22f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -179,7 +179,7 @@ fun MochibunMascot(
         label = "mascotScale"
     )
 
-    val bounceTranslationY by animateFloatAsState(
+    val bounceTranslationYState = animateFloatAsState(
         targetValue = if (isBounce) -14f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -206,9 +206,10 @@ fun MochibunMascot(
         modifier = modifier
             .size(size)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = bounceTranslationY
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+                translationY = bounceTranslationYState.value
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

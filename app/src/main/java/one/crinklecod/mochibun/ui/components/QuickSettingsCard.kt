@@ -37,6 +37,7 @@ import one.crinklecod.mochibun.ui.theme.palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Bumped after an in-place root toggle so the card re-samples quickly. */
@@ -184,7 +185,15 @@ fun QuickSettingsCard(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var state by remember { mutableStateOf(sampleQuickSettings(context)) }
+    var state by remember {
+        mutableStateOf(
+            QuickSettingsState(
+                wifiOn = false,
+                bluetoothOn = false,
+                ringerMode = AudioManager.RINGER_MODE_NORMAL
+            )
+        )
+    }
     val torchOn by TorchManager.torchOn.collectAsState()
 
     // Event-driven via system broadcasts, scoped to STARTED & active Page 0 (zero polling).
@@ -194,10 +203,12 @@ fun QuickSettingsCard(
             TorchManager.init(context)
         }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            state = sampleQuickSettings(context)
+            state = withContext(Dispatchers.IO) { sampleQuickSettings(context) }
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    state = sampleQuickSettings(context)
+                    launch {
+                        state = withContext(Dispatchers.IO) { sampleQuickSettings(context) }
+                    }
                 }
             }
             val filter = IntentFilter().apply {
@@ -222,7 +233,7 @@ fun QuickSettingsCard(
         if (!isActivePage || rootToggles == 0) return@LaunchedEffect
         for (wait in longArrayOf(150L, 350L, 700L)) {
             delay(wait)
-            state = sampleQuickSettings(context)
+            state = withContext(Dispatchers.IO) { sampleQuickSettings(context) }
         }
     }
 

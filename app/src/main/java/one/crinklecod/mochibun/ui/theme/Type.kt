@@ -103,5 +103,3 @@ fun getLauncherTypography(fontFamily: FontFamily): Typography {
         )
     )
 }
-
-val Typography = getLauncherTypography(MaruMinyaMFontFamily)

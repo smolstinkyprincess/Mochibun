@@ -27,6 +27,7 @@ import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -88,6 +89,7 @@ internal fun LidAppLedRulesScreen(
     animations: List<LidLedAnimation>,
     onBack: () -> Unit,
     focusRequester: FocusRequester,
+    onNestedBackHandlerChanged: ((() -> Unit)?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -109,8 +111,24 @@ internal fun LidAppLedRulesScreen(
     var colorTarget by remember { mutableStateOf<RuleTarget?>(null) }
 
     LaunchedEffect(targets.size) { focusedIndex = focusedIndex.coerceIn(0, (targets.size - 1).coerceAtLeast(0)) }
+    ScrollToFocusedItem(listState) { focusedIndex }
+
+    val hasNestedDialog = colorTarget != null || pickerTarget != null
+    DisposableEffect(colorTarget, pickerTarget) {
+        onNestedBackHandlerChanged(
+            when {
+                colorTarget != null -> ({ colorTarget = null })
+                pickerTarget != null -> ({ pickerTarget = null })
+                else -> null
+            }
+        )
+        onDispose { onNestedBackHandlerChanged(null) }
+    }
+
     // Reclaim D-pad focus whenever a picker closes
-    requestFocusSafely(focusRequester, key = pickerTarget == null && colorTarget == null)
+    if (!hasNestedDialog) {
+        requestFocusSafely(focusRequester)
+    }
 
     fun saveRule(rule: LidAppLedRule) {
         PreferencesManager.setLidAppLedRule(context, rule)
