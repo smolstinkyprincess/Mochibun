@@ -31,6 +31,10 @@ import one.crinklecod.mochibun.ui.theme.SystemUiThemeBridge
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import one.crinklecod.mochibun.data.repository.HardwareRemapManager
 import one.crinklecod.mochibun.data.repository.IconPackManager
 import one.crinklecod.mochibun.data.repository.WidgetRepository
@@ -42,6 +46,32 @@ class MainActivity : ComponentActivity() {
 
     // Hosts the Widgets page's app widgets; listens only while this activity is started
     private val widgetHost by lazy { MochibunWidgetHost.get(this) }
+
+    // Root ComposeView for stopped-state composition disposal under critical background memory pressure
+    private var rootComposeView: androidx.compose.ui.platform.ComposeView? = null
+    private var isActivityStopped = false
+    private var compositionDisposed = false
+
+    // Coalesced IO jobs for resume/focus IPCs so onResume/onWindowFocusChanged stay off main-thread Binder I/O
+    private var clipboardSyncJob: Job? = null
+    private var themeBroadcastJob: Job? = null
+
+    private fun scheduleClipboardSync() {
+        clipboardSyncJob?.cancel()
+        val appContext = applicationContext
+        clipboardSyncJob = lifecycleScope.launch(Dispatchers.IO) {
+            one.crinklecod.mochibun.data.repository.ClipboardRingRepository.syncFromClipboard(appContext)
+        }
+    }
+
+    private fun scheduleThemeBroadcast(onlyIfChanged: Boolean) {
+        if (onlyIfChanged && themeBroadcastJob?.isActive == true) return
+        if (!onlyIfChanged) themeBroadcastJob?.cancel()
+        val appContext = applicationContext
+        themeBroadcastJob = lifecycleScope.launch(Dispatchers.IO) {
+            SystemUiThemeBridge.broadcastSavedTheme(appContext, onlyIfChanged = onlyIfChanged)
+        }
+    }
 
     var homePressCount by mutableStateOf(0)
         private set
@@ -204,10 +234,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        isActivityStopped = false
+        if (compositionDisposed) {
+            compositionDisposed = false
+            val view = rootComposeView
+            if (view != null && !view.hasComposition) {
+                if (view.isAttachedToWindow) {
+                    view.createComposition()
+                } else {
+                    view.post {
+                        if (view.isAttachedToWindow && !view.hasComposition) {
+                            view.createComposition()
+                        }
+                    }
+                }
+            }
+        }
         isKeyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
         ClamshellManager.ensureHallReaderRunning()
         widgetHost.startListeningFor(this)
         launcherViewModel.restoreAfterMemoryRelease()
+        one.crinklecod.mochibun.data.repository.MediaSessionTracker.refreshArtworkIfNeeded()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -215,10 +262,18 @@ class MainActivity : ComponentActivity() {
         val launcherVisible = isForeground
         if (memoryTrimTier(level, launcherVisible) == MemoryTrimTier.RELEASE_DRAWER) {
             launcherViewModel.releaseDrawerForMemory()
+            if (isActivityStopped && !compositionDisposed) {
+                val view = rootComposeView
+                if (view != null && view.hasComposition) {
+                    view.disposeComposition()
+                    compositionDisposed = true
+                }
+            }
         }
     }
 
     override fun onStop() {
+        isActivityStopped = true
         widgetHost.stopListeningFor(this)
         super.onStop()
     }
@@ -229,10 +284,13 @@ class MainActivity : ComponentActivity() {
         isActivityResumed = true
         isKeyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
         activeInstance = java.lang.ref.WeakReference(this)
-        one.crinklecod.mochibun.core.system.CursorServiceWatchdog.checkAsync(this, force = false)
-        SystemUiThemeBridge.broadcastSavedTheme(this, onlyIfChanged = true)
+        if (PreferencesManager.isCursorWatchdogEnabled(this)) {
+            one.crinklecod.mochibun.core.system.CursorServiceWatchdog.init(this)
+            one.crinklecod.mochibun.core.system.CursorServiceWatchdog.checkAsync(this, force = false)
+        }
+        scheduleThemeBroadcast(onlyIfChanged = true)
         // Catches copies made while another keyboard was the default (our IME's listener misses them)
-        one.crinklecod.mochibun.data.repository.ClipboardRingRepository.syncFromClipboard(this)
+        scheduleClipboardSync()
     }
 
     override fun onPause() {
@@ -283,8 +341,8 @@ class MainActivity : ComponentActivity() {
             LauncherKeyHandler.isQuickSettingsExpanded = false
             isKeyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
             // Android 10+ only serves the clipboard to the focused window, which onResume may
-            // precede; the timestamp check makes this a no-op when onResume already read it.
-            one.crinklecod.mochibun.data.repository.ClipboardRingRepository.syncFromClipboard(this)
+            // precede; coalescing + the timestamp check keep this off the main thread and cheap.
+            scheduleClipboardSync()
         }
     }
 
@@ -454,12 +512,15 @@ class MainActivity : ComponentActivity() {
 
         // Delete widget IDs left over from crashed or cancelled adds, and drop widgets whose app
         // is gone. A restored instance may be mid-way through adding a widget, so keep that one.
-        widgetHost.hostIdsOrNull()?.let { hostIds ->
-            WidgetRepository.reconcile(this, hostIds, keepPending = savedInstanceState != null)
-                .forEach(widgetHost::deleteAppWidgetIdSafely)
+        val keepPending = savedInstanceState != null
+        lifecycleScope.launch(Dispatchers.IO) {
+            widgetHost.hostIdsOrNull()?.let { hostIds ->
+                WidgetRepository.reconcile(applicationContext, hostIds, keepPending = keepPending)
+                    .forEach(widgetHost::deleteAppWidgetIdSafely)
+            }
         }
 
-        SystemUiThemeBridge.broadcastSavedTheme(this)
+        scheduleThemeBroadcast(onlyIfChanged = false)
         enableEdgeToEdge()
         setContent {
             MochibunTheme {
@@ -485,5 +546,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        rootComposeView = findViewById<android.view.ViewGroup>(android.R.id.content)
+            ?.getChildAt(0) as? androidx.compose.ui.platform.ComposeView
     }
 }

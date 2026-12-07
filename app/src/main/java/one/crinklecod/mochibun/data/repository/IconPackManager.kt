@@ -23,6 +23,10 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.core.util.compactIfOpaque
 import one.crinklecod.mochibun.core.util.drawableToBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
@@ -75,12 +79,18 @@ object IconPackManager {
     @Volatile
     private var kawaiiContext: Context? = null
 
+    /** Target decoded icon dimension (px). 72 px exceeds the largest on-screen slot (~66 px at 240 DPI). */
+    const val APP_ICON_SIZE_PX = 72
+
     // Byte-weighted caches. The Chinoe AT-M120 operates in a strict ~1.8 GB total RAM envelope;
     // weighing entries by pixel bytes (rather than counting them) keeps the bound honest when icon
-    // sizes differ. The app cache holds ~220 drawer icons at 96 px ARGB, so a normal install (~85
-    // launcher activities) never evicts and reloads stay free.
-    private const val APP_ICON_CACHE_BYTES = 8 * 1024 * 1024
-    private const val PICKER_ICON_CACHE_BYTES = 4 * 1024 * 1024
+    // sizes differ. At 72 px (~20 KB ARGB_8888, ~10 KB RGB_565), 4 MB comfortably covers ~200+ icons
+    // while bounding drawer memory tightly.
+    private const val APP_ICON_CACHE_BYTES = 4 * 1024 * 1024
+    private const val PICKER_ICON_CACHE_BYTES = 2 * 1024 * 1024
+
+    private val _iconCacheVersion = MutableStateFlow(0)
+    val iconCacheVersion: StateFlow<Int> = _iconCacheVersion.asStateFlow()
 
     // Icon picker / icon search thumbnails
     private val imageBitmapCache = object : LruCache<String, ImageBitmap>(PICKER_ICON_CACHE_BYTES) {
@@ -89,14 +99,15 @@ object IconPackManager {
     }
     private val drawableResIdCache = ConcurrentHashMap<String, Int>()
     private val activeAppCacheKeys = ConcurrentHashMap<String, String>()
-    private val appEntryCache = object : LruCache<String, LauncherApp>(APP_ICON_CACHE_BYTES) {
-        override fun sizeOf(key: String, value: LauncherApp): Int = value.iconBitmap.allocationByteCount
+    private val appIconCache = object : LruCache<String, ImageBitmap>(APP_ICON_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            value.asAndroidBitmap().allocationByteCount
 
         override fun entryRemoved(
             evicted: Boolean,
             key: String,
-            oldValue: LauncherApp,
-            newValue: LauncherApp?
+            oldValue: ImageBitmap,
+            newValue: ImageBitmap?
         ) {
             if (evicted) activeAppCacheKeys.remove(key.substringBefore('#'), key)
         }
@@ -132,8 +143,11 @@ object IconPackManager {
             imageBitmapCache.evictAll()
             drawableResIdCache.clear()
             activeAppCacheKeys.clear()
-            appEntryCache.evictAll()
+            synchronized(appIconCache) {
+                appIconCache.evictAll()
+            }
         }
+        _iconCacheVersion.update { it + 1 }
     }
 
     fun invalidateAppIcon(packageName: String) {
@@ -142,20 +156,39 @@ object IconPackManager {
         while (it.hasNext()) {
             val entry = it.next()
             if (entry.key.startsWith(prefix)) {
-                appEntryCache.remove(entry.value)
+                synchronized(appIconCache) {
+                    appIconCache.remove(entry.value)
+                }
                 it.remove()
             }
         }
-    }
-
-    /** Drops the icon picker's thumbnails; the picker reloads what it shows. */
-    fun trimPickerCache() {
-        imageBitmapCache.evictAll()
+        _iconCacheVersion.update { it + 1 }
     }
 
     /**
-     * Memory-critical release: keeps only the launcher entries for [componentKeys] (the home
-     * favorites) and drops picker thumbnails and the parsed icon pack, which reload on demand.
+     * Releases the parsed icon pack XML tables and package Context after icon resolution finishes
+     * or when the UI is hidden. Reloads lazily when the icon picker or an uncached drawer cell needs it.
+     */
+    fun releaseParsedPack() {
+        synchronized(lock) {
+            activeParsedPack = null
+            lastLoadedPackageName = null
+            drawableResIdCache.clear()
+            kawaiiContext = null
+        }
+    }
+
+    /** Drops the icon picker's thumbnails and parsed XML pack; both reload lazily on demand. */
+    fun trimPickerCache() {
+        synchronized(imageBitmapCache) {
+            imageBitmapCache.evictAll()
+        }
+        releaseParsedPack()
+    }
+
+    /**
+     * Memory-critical release: keeps only the icon bitmaps for [componentKeys] (the home
+     * favorites) and drops drawer icons, picker thumbnails, and the parsed icon pack.
      */
     fun retainOnly(componentKeys: Set<String>) {
         synchronized(lock) {
@@ -163,11 +196,15 @@ object IconPackManager {
             while (it.hasNext()) {
                 val entry = it.next()
                 if (entry.key !in componentKeys) {
-                    appEntryCache.remove(entry.value)
+                    synchronized(appIconCache) {
+                        appIconCache.remove(entry.value)
+                    }
                     it.remove()
                 }
             }
-            imageBitmapCache.evictAll()
+            synchronized(imageBitmapCache) {
+                imageBitmapCache.evictAll()
+            }
             drawableResIdCache.clear()
             activeParsedPack = null
             lastLoadedPackageName = null
@@ -525,45 +562,117 @@ object IconPackManager {
         0L
     }
 
-    fun getOrLoadLauncherApp(
+    /**
+     * Lightweight app metadata loader for the drawer: resolves label (and optional installTime)
+     * without decoding or GPU-uploading the app icon. Drawer cells decode icons lazily via
+     * [peekCachedAppIcon] and [loadAppIcon].
+     */
+    fun loadLauncherAppMetadata(
         context: Context,
-        preferences: SharedPreferences,
         resolveInfo: ResolveInfo,
         includeInstallTime: Boolean = false
     ): LauncherApp {
+        val pm = context.packageManager
+        val pkgName = resolveInfo.activityInfo.packageName
+        val installTime = if (includeInstallTime) readInstallTime(pm, pkgName) else 0L
+        return LauncherApp(
+            resolveInfo = resolveInfo,
+            name = resolveInfo.loadLabel(pm).toString(),
+            iconBitmap = null,
+            installTime = installTime
+        )
+    }
+
+    /**
+     * Memory-cache-only lookup for an app's icon: never decodes or hits SharedPreferences, so it
+     * is safe on the UI thread (lets favorites and recycled drawer rows render on frame 1).
+     */
+    fun peekCachedAppIcon(app: LauncherApp): ImageBitmap? {
+        app.imageBitmap?.let { return it }
+        val activeKey = activeAppCacheKeys[app.componentKey] ?: return null
+        synchronized(appIconCache) {
+            return appIconCache.get(activeKey)
+        }
+    }
+
+    /**
+     * Decodes (or returns cached) icon bitmap for [app] at [APP_ICON_SIZE_PX]. Call off the main
+     * thread (`Dispatchers.IO`). [prepareToDraw] should only be enabled for visible home favorites.
+     */
+    fun loadAppIcon(
+        context: Context,
+        app: LauncherApp,
+        prepareToDraw: Boolean = false
+    ): ImageBitmap? {
+        app.imageBitmap?.let { return it }
+        val resolveInfo = app.resolveInfo ?: return null
+        val prefs = PreferencesManager.getPrefs(context)
+        return getOrDecodeAppIcon(
+            context = context,
+            preferences = prefs,
+            resolveInfo = resolveInfo,
+            prepareToDraw = prepareToDraw
+        )
+    }
+
+    private fun getOrDecodeAppIcon(
+        context: Context,
+        preferences: SharedPreferences,
+        resolveInfo: ResolveInfo,
+        prepareToDraw: Boolean
+    ): ImageBitmap {
         val pkgName = resolveInfo.activityInfo.packageName
         val activityName = resolveInfo.activityInfo.name
         val componentKey = "$pkgName/$activityName"
         val customIconName = preferences.getString("custom_icon_$pkgName", null)
         val selectedPack = getSelectedIconPack(context)
         val cacheKey = "$componentKey#${customIconName.orEmpty()}#$selectedPack"
-        val pm = context.packageManager
 
-        appEntryCache.get(cacheKey)?.let { cached ->
-            if (!includeInstallTime || cached.installTime > 0L) return cached
-            val installTime = readInstallTime(pm, pkgName)
-            if (installTime <= 0L) return cached
-            val updated = cached.copy(installTime = installTime)
-            appEntryCache.put(cacheKey, updated)
-            return updated
+        synchronized(appIconCache) {
+            appIconCache.get(cacheKey)?.let { cached ->
+                activeAppCacheKeys[componentKey] = cacheKey
+                return cached
+            }
         }
 
         // Remove any stale entry for the same component with an older custom icon or pack in O(1)
         val previousKey = activeAppCacheKeys.put(componentKey, cacheKey)
         if (previousKey != null && previousKey != cacheKey) {
-            appEntryCache.remove(previousKey)
+            synchronized(appIconCache) {
+                appIconCache.remove(previousKey)
+            }
         }
 
         val drawable = getAppIconDrawable(context, resolveInfo, customIconName)
-        val installTime = if (includeInstallTime) readInstallTime(pm, pkgName) else 0L
-        val app = LauncherApp(
+        val imageBitmap = drawableToBitmap(
+            drawable = drawable,
+            targetSizePx = APP_ICON_SIZE_PX,
+            prepareToDraw = prepareToDraw
+        ).compactIfOpaque().asImageBitmap()
+        synchronized(appIconCache) {
+            appIconCache.put(cacheKey, imageBitmap)
+        }
+        return imageBitmap
+    }
+
+    fun getOrLoadLauncherApp(
+        context: Context,
+        preferences: SharedPreferences,
+        resolveInfo: ResolveInfo,
+        includeInstallTime: Boolean = false,
+        prepareToDraw: Boolean = false
+    ): LauncherApp {
+        getOrDecodeAppIcon(
+            context = context,
+            preferences = preferences,
             resolveInfo = resolveInfo,
-            name = resolveInfo.loadLabel(pm).toString(),
-            iconBitmap = drawableToBitmap(drawable, 96).compactIfOpaque(),
-            installTime = installTime
+            prepareToDraw = prepareToDraw
         )
-        appEntryCache.put(cacheKey, app)
-        return app
+        return loadLauncherAppMetadata(
+            context = context,
+            resolveInfo = resolveInfo,
+            includeInstallTime = includeInstallTime
+        )
     }
 
     /**
@@ -573,27 +682,16 @@ object IconPackManager {
      */
     fun populateInstallTimes(
         context: Context,
-        preferences: SharedPreferences,
+        @Suppress("UNUSED_PARAMETER") preferences: SharedPreferences,
         apps: List<LauncherApp>
     ): List<LauncherApp> {
         val pm = context.packageManager
-        val selectedPack = getSelectedIconPack(context)
         return apps.map { app ->
             if (app.installTime > 0L || app.isJ2meGame) {
                 app
             } else {
                 val installTime = readInstallTime(pm, app.packageName)
-                if (installTime <= 0L) {
-                    app
-                } else {
-                    val updated = app.copy(installTime = installTime)
-                    val customIconName = preferences.getString("custom_icon_${app.packageName}", null)
-                    val cacheKey = "${app.packageName}/${app.activityName}#${customIconName.orEmpty()}#$selectedPack"
-                    if (appEntryCache.get(cacheKey) != null) {
-                        appEntryCache.put(cacheKey, updated)
-                    }
-                    updated
-                }
+                if (installTime <= 0L) app else app.copy(installTime = installTime)
             }
         }
     }
@@ -638,7 +736,7 @@ object IconPackManager {
     fun peekCachedImageBitmap(
         context: Context,
         drawableName: String?,
-        targetSizePx: Int = 96
+        targetSizePx: Int = APP_ICON_SIZE_PX
     ): ImageBitmap? {
         if (drawableName.isNullOrEmpty()) return null
         val cacheKey = "${getSelectedIconPack(context)}#$drawableName@$targetSizePx"
@@ -650,7 +748,7 @@ object IconPackManager {
     fun getCachedImageBitmap(
         context: Context,
         drawableName: String?,
-        targetSizePx: Int = 96
+        targetSizePx: Int = APP_ICON_SIZE_PX
     ): ImageBitmap? {
         if (drawableName.isNullOrEmpty()) return null
         val selectedPack = getSelectedIconPack(context)

@@ -57,4 +57,16 @@ class IconPackManagerTest {
         assertEquals(3, iconNames.size)
         assertEquals(iconNames, iconNames.sorted())
     }
+
+    @Test
+    fun appIconSizeIs72Px_andReleaseParsedPackIsSafe() {
+        assertEquals(72, IconPackManager.APP_ICON_SIZE_PX)
+        val before = IconPackManager.iconCacheVersion.value
+        IconPackManager.releaseParsedPack()
+        IconPackManager.trimPickerCache()
+        // Releasing parsed XML does not invalidate decoded icons
+        assertEquals(before, IconPackManager.iconCacheVersion.value)
+        IconPackManager.invalidateAppIcon("com.example.app")
+        assertTrue(IconPackManager.iconCacheVersion.value > before)
+    }
 }

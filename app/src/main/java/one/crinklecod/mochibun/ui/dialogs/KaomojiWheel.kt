@@ -999,7 +999,7 @@ private fun BoxScope.WheelPetalLabel(
     ) {
         Text(
             text = title,
-            fontSize = if (isSelected) 10.sp else 9.5.sp,
+            fontSize = if (isSelected) 10.sp else 9.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             color = (if (isSelected) selectedVioletText else deepPlumText).copy(alpha = labelAlpha),
             maxLines = 1,
@@ -1008,7 +1008,7 @@ private fun BoxScope.WheelPetalLabel(
         )
         Text(
             text = subtitle,
-            fontSize = if (isSelected) 8.sp else 7.5.sp,
+            fontSize = 8.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             softWrap = false,
@@ -1161,7 +1161,7 @@ private fun KaomojiWheelHubContent(
                 )
                 Text(
                     text = displayedKaomoji,
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = activeKaomojiPlum,
                     textAlign = TextAlign.Center,
@@ -1196,7 +1196,7 @@ private fun KaomojiWheelHubContent(
                 )
                 Text(
                     text = currentKaomoji,
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = activeKaomojiPlum,
                     textAlign = TextAlign.Center,
@@ -1369,7 +1369,7 @@ private fun KaomojiWheelClipPreview(
                 ) {
                     Text(
                         text = wheelDigitBadge(idx),
-                        fontSize = 8.5.sp,
+                        fontSize = 9.sp,
                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                         color = if (isActive) activeKaomojiPlum else deepPlumText,
                         maxLines = 1

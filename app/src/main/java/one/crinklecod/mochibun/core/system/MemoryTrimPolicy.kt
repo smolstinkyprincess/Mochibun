@@ -5,37 +5,47 @@ import android.content.ComponentCallbacks2
 /**
  * How much the launcher gives back at each onTrimMemory level. Tiers are cumulative.
  *
- * The launcher is shown after every app exit, so TRIM_MEMORY_UI_HIDDEN fires constantly; it only
- * drops caches nobody sees on the way back home. Coil trims its own memory cache through its own
- * ComponentCallbacks2, so nothing here touches it.
- *
  * While VirtualCursorService runs in the foreground (or MochibunImeService is the bound keyboard),
  * the system keeps this process at a raised OOM adj, so it usually never receives the background
- * levels (BACKGROUND / MODERATE / COMPLETE). Under real pressure it gets TRIM_MEMORY_RUNNING_CRITICAL
- * instead, which is when the drawer is released if nobody is looking at it: the memory goes to the
- * app the user is in. COMPLETE still covers setups where neither service is running.
+ * levels (BACKGROUND / MODERATE / COMPLETE). Under real pressure it gets TRIM_MEMORY_UI_HIDDEN,
+ * TRIM_MEMORY_RUNNING_LOW, and TRIM_MEMORY_RUNNING_CRITICAL instead:
+ * - [UI_HIDDEN] fires on UI_HIDDEN or RUNNING_LOW while hidden to evict non-visible caches
+ *   (picker thumbnails, parsed icon pack XML, recent tasks, notifications, custom stickers, J2ME
+ *   metadata, dialog bitmaps, and custom 9-slice card border cache) without touching Home icons.
+ * - [RELEASE_DRAWER] fires on RUNNING_CRITICAL while hidden (or COMPLETE) to also release mascot
+ *   sprites, drawer bitmaps, media artwork, wallpaper overlay, and the stopped ComposeView tree.
  */
 enum class MemoryTrimTier {
     NONE,
 
-    /** UI hidden, or critically low while visible: drop icon picker thumbnails. */
+    /** Critically low while visible: drop icon picker thumbnails and parsed icon pack XML. */
     PICKER,
 
-    /** In the background LRU: also drop the notification app-metadata cache. */
+    /**
+     * Launcher UI is hidden (UI_HIDDEN or RUNNING_LOW while hidden): evict non-visible caches that
+     * reload lazily when their screen or picker next opens.
+     */
+    UI_HIDDEN,
+
+    /** In the background LRU (BACKGROUND / MODERATE): cumulative with [UI_HIDDEN]. */
     BACKGROUND,
 
     /**
      * Critically low with the launcher hidden, or next in line for the low-memory killer: keep only
-     * home-favorite icons and drop the drawer list and parsed icon pack. They reload when the
-     * launcher is next shown.
+     * home-favorite icons and release the drawer list, mascot sprites, wallpaper overlay, media
+     * artwork, and the stopped ComposeView composition. Everything reloads cleanly on return.
      */
     RELEASE_DRAWER
 }
 
+@Suppress("DEPRECATION")
 fun memoryTrimTier(level: Int, launcherVisible: Boolean): MemoryTrimTier = when {
     level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> MemoryTrimTier.RELEASE_DRAWER
     level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> MemoryTrimTier.BACKGROUND
+    level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && !launcherVisible -> MemoryTrimTier.UI_HIDDEN
+    level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> MemoryTrimTier.PICKER
     level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && !launcherVisible -> MemoryTrimTier.RELEASE_DRAWER
     level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> MemoryTrimTier.PICKER
+    level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && !launcherVisible -> MemoryTrimTier.UI_HIDDEN
     else -> MemoryTrimTier.NONE
 }

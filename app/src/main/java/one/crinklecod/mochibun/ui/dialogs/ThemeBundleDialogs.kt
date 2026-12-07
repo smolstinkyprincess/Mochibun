@@ -215,7 +215,7 @@ fun ExportBundleDialog(
                 Text(
                     text = "Create a shareable .mochibundle archive",
                     color = theme.cardTextColor.copy(alpha = 0.7f),
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
 
@@ -446,7 +446,7 @@ fun PresetPreviewDialog(
                 Text(
                     text = manifest.bundleName,
                     color = theme.fgTextColor,
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(top = 4.dp)
                 )
@@ -454,7 +454,7 @@ fun PresetPreviewDialog(
                 Text(
                     text = "by ${manifest.author} • $formattedDate",
                     color = theme.cardTextColor.copy(alpha = 0.7f),
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
 
@@ -480,7 +480,7 @@ fun PresetPreviewDialog(
                     Text(
                         text = "Preset: ${p.activePresetId}",
                         color = theme.cardTextColor,
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -509,7 +509,7 @@ fun PresetPreviewDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
-                            Text("Custom Wallpaper", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = theme.fgTextColor)
+                            Text("Custom Wallpaper", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = theme.fgTextColor)
                             Text("Included in bundle", fontSize = 10.sp, color = theme.cardTextColor.copy(alpha = 0.7f))
                         }
                     }
@@ -539,7 +539,7 @@ fun PresetPreviewDialog(
                         Column {
                             Text(
                                 text = manifest.mascot?.name?.ifBlank { "Custom Mascot" } ?: "Custom Mascot",
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = theme.fgTextColor
                             )
@@ -582,7 +582,7 @@ fun PresetPreviewDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
-                            Text("9-Slice Card Border", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = theme.fgTextColor)
+                            Text("9-Slice Card Border", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = theme.fgTextColor)
                             Text("Included in bundle", fontSize = 10.sp, color = theme.greetingColor)
                         }
                     }
@@ -646,7 +646,7 @@ fun PresetPreviewDialog(
                         DocomoPictogram(index = 153, size = 12.dp)
                         Text(
                             text = "Font: $fontId",
-                            fontSize = 10.5.sp,
+                            fontSize = 11.sp,
                             color = theme.cardTextColor
                         )
                     }
@@ -779,7 +779,7 @@ private fun CheckboxRow(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = label,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             color = if (isFocused) theme.greetingColor else theme.cardTextColor,
             fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal
         )

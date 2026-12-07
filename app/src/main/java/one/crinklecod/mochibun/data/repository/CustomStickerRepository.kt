@@ -14,9 +14,11 @@ import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -121,6 +123,15 @@ object CustomStickerRepository {
                 appContext,
                 reconciled.mapTo(HashSet()) { it.id }
             )
+        }
+    }
+
+    /** Ensures [init] has run off the main thread when Page 0 or sticker UIs mount. */
+    suspend fun ensureInitialized(context: Context) {
+        if (loaded) return
+        val appContext = context.applicationContext
+        withContext(Dispatchers.IO) {
+            if (!loaded) init(appContext)
         }
     }
 

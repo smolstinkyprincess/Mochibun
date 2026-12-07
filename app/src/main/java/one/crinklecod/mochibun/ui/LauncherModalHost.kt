@@ -75,11 +75,38 @@ sealed interface ActiveModal {
 /**
  * Renders whichever [ActiveModal] is open in [LauncherNavigationState.activeModal] and routes each
  * dialog's actions back into navigation state (focus restore, folder/icon sub-flows, theme apply).
- * Always composed by [MainLauncher] (also when no modal is open), so its remembered callbacks
- * live exactly as long as the launcher.
+ *
+ * Early-returns when `activeModal == null` before subscribing to any [LauncherViewModel] snapshot
+ * lists so Home/Drawer state changes never recompose the modal host while no dialog is open.
  */
 @Composable
 internal fun LauncherModalHost(
+    nav: LauncherNavigationState,
+    launcherVm: LauncherViewModel,
+    themeState: MutableState<LauncherTheme>,
+    preferences: SharedPreferences,
+    scope: CoroutineScope,
+    cardRoundness: Dp,
+    onPickWallpaperClick: () -> Unit,
+    onConsumeIncomingBundleUri: () -> Unit
+) {
+    val modal = nav.activeModal ?: return
+    LauncherModalHostContent(
+        modal = modal,
+        nav = nav,
+        launcherVm = launcherVm,
+        themeState = themeState,
+        preferences = preferences,
+        scope = scope,
+        cardRoundness = cardRoundness,
+        onPickWallpaperClick = onPickWallpaperClick,
+        onConsumeIncomingBundleUri = onConsumeIncomingBundleUri
+    )
+}
+
+@Composable
+private fun LauncherModalHostContent(
+    modal: ActiveModal,
     nav: LauncherNavigationState,
     launcherVm: LauncherViewModel,
     themeState: MutableState<LauncherTheme>,
@@ -98,14 +125,6 @@ internal fun LauncherModalHost(
     var homeFocusArea by nav.homeFocusAreaState
     var poundKeyState by nav.poundKeyPressState
 
-    val apps = launcherVm.apps
-    val visibleApps = launcherVm.visibleApps
-    val hiddenApps = launcherVm.hiddenApps
-    val favoriteFolders = launcherVm.favoriteFolders
-    val favoriteItems = launcherVm.favoriteItems
-    val favoritePackages = launcherVm.favoritePackages
-    val kawaiiIconNames = launcherVm.kawaiiIconNames
-
     val moveFavoriteSlotItem: (itemKey: String, direction: Int) -> Unit = remember(launcherVm) {
         { itemKey, direction ->
             val targetIndex = launcherVm.moveFavoriteSlotItem(itemKey, direction)
@@ -117,7 +136,7 @@ internal fun LauncherModalHost(
         }
     }
 
-    // Hoisted stable dialog action & navigation callbacks to avoid reallocations on background ticks
+    // Hoisted stable dialog action & navigation callbacks to avoid reallocations while a modal is open
     val dismissActiveModal = remember {
         { activeModal = null }
     }
@@ -196,14 +215,11 @@ internal fun LauncherModalHost(
             activeModal = null
         }
     }
-    val installedAppsForButtons = remember(apps) {
-        apps.filterNot { it.isJ2meGame }.map { AppInfo(it.packageName, it.name) }
-    }
 
-    when (val modal = activeModal) {
+    when (modal) {
         is ActiveModal.SettingsHub, is ActiveModal.KeyboardSettings -> {
             SettingsHubDialog(
-                initialDestination = if (activeModal is ActiveModal.KeyboardSettings) {
+                initialDestination = if (modal is ActiveModal.KeyboardSettings) {
                     SettingsDestination.Keyboard
                 } else {
                     SettingsDestination.Hub
@@ -239,6 +255,10 @@ internal fun LauncherModalHost(
         }
 
         is ActiveModal.HardwareButtons -> {
+            val apps = launcherVm.apps
+            val installedAppsForButtons = remember(apps) {
+                apps.filterNot { it.isJ2meGame }.map { AppInfo(it.packageName, it.name) }
+            }
             HardwareButtonsDialog(
                 installedApps = installedAppsForButtons,
                 initialCapturedKeyCode = modal.initialKeyCode,
@@ -311,7 +331,7 @@ internal fun LauncherModalHost(
 
             AppActionDialog(
                 app = targetApp,
-                favoritePackages = favoritePackages,
+                favoritePackages = launcherVm.favoritePackages,
                 cardRoundness = cardRoundness,
                 onDismiss = dismissActiveModal,
                 onMoveFavoriteLeft = onMoveFavoriteLeft,
@@ -327,6 +347,8 @@ internal fun LauncherModalHost(
         }
 
         is ActiveModal.FolderAction -> {
+            val favoriteFolders = launcherVm.favoriteFolders
+            val favoriteItems = launcherVm.favoriteItems
             val targetFolder = favoriteFolders.firstOrNull {
                 it.id == modal.folder.id
             } ?: modal.folder
@@ -454,7 +476,7 @@ internal fun LauncherModalHost(
 
             IconPickerDialog(
                 context = context,
-                iconNames = kawaiiIconNames,
+                iconNames = launcherVm.kawaiiIconNames,
                 onIconSelected = onIconSelected,
                 onDismiss = onDismissIconPicker
             )
@@ -462,13 +484,17 @@ internal fun LauncherModalHost(
 
         is ActiveModal.HiddenApps -> {
             HiddenAppsDialog(
-                hiddenApps = hiddenApps,
+                hiddenApps = launcherVm.hiddenApps,
                 onUnhide = onUnhideApp,
                 onDismiss = dismissActiveModal
             )
         }
 
         is ActiveModal.FolderView -> {
+            val apps = launcherVm.apps
+            val visibleApps = launcherVm.visibleApps
+            val favoriteFolders = launcherVm.favoriteFolders
+            val favoriteItems = launcherVm.favoriteItems
             val openedFolder = favoriteFolders.firstOrNull {
                 it.id == modal.folderId
             }
@@ -547,8 +573,8 @@ internal fun LauncherModalHost(
         is ActiveModal.CreateFolder -> {
             CreateFavoriteFolderDialog(
                 initialApp = modal.initialApp,
-                availableApps = visibleApps,
-                existingFolders = favoriteFolders,
+                availableApps = launcherVm.visibleApps,
+                existingFolders = launcherVm.favoriteFolders,
                 onDismiss = dismissActiveModal,
                 onCreate = onCreateFolder
             )
@@ -612,10 +638,6 @@ internal fun LauncherModalHost(
                 onApply = onApplyBundle,
                 onDismiss = onDismissBundle
             )
-        }
-
-        null -> {
-            // No modal open
         }
     }
 }

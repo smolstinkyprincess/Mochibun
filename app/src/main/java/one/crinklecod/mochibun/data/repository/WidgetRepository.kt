@@ -7,9 +7,11 @@ import one.crinklecod.mochibun.core.widget.WidgetCanvasLayout
 import one.crinklecod.mochibun.core.widget.WidgetPlacement
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /** One hosted Android app widget on the Widgets page, in display order. */
 data class WidgetSlot(
@@ -81,25 +83,38 @@ object WidgetRepository {
     private val _placements = MutableStateFlow<Map<String, WidgetPlacement>>(emptyMap())
     val placements: StateFlow<Map<String, WidgetPlacement>> = _placements.asStateFlow()
 
+    private val loadLock = Any()
+
     @Volatile
     private var loaded = false
 
     fun init(context: Context) {
-        val prefs = prefs(context)
-        _slots.value = decodeSlots(
-            prefs.getString(KEY_WIDGET_IDS, "").orEmpty(),
-            prefs.getString(KEY_WIDGET_PROVIDERS, "").orEmpty()
-        )
-        _placements.value = WidgetCanvasLayout.decode(prefs.getString(KEY_WIDGET_CANVAS, "").orEmpty())
-        _nowPlayingMini.value = prefs.getBoolean(KEY_NOW_PLAYING_MINI, false)
-        _stickyNoteEnabled.value = prefs.getBoolean(KEY_STICKY_NOTE_ENABLED, false)
-        _stickyNoteText.value = prefs.getString(KEY_STICKY_NOTE_TEXT, "").orEmpty()
-        _customPresets.value = List(CUSTOM_PRESET_SLOTS) { i ->
-            prefs.getString(customPresetKey(i + 1), null)
-                ?.let { WidgetCanvasLayout.decode(it) }
-                ?.takeIf { it.isNotEmpty() }
+        synchronized(loadLock) {
+            val prefs = prefs(context)
+            _slots.value = decodeSlots(
+                prefs.getString(KEY_WIDGET_IDS, "").orEmpty(),
+                prefs.getString(KEY_WIDGET_PROVIDERS, "").orEmpty()
+            )
+            _placements.value = WidgetCanvasLayout.decode(prefs.getString(KEY_WIDGET_CANVAS, "").orEmpty())
+            _nowPlayingMini.value = prefs.getBoolean(KEY_NOW_PLAYING_MINI, false)
+            _stickyNoteEnabled.value = prefs.getBoolean(KEY_STICKY_NOTE_ENABLED, false)
+            _stickyNoteText.value = prefs.getString(KEY_STICKY_NOTE_TEXT, "").orEmpty()
+            _customPresets.value = List(CUSTOM_PRESET_SLOTS) { i ->
+                prefs.getString(customPresetKey(i + 1), null)
+                    ?.let { WidgetCanvasLayout.decode(it) }
+                    ?.takeIf { it.isNotEmpty() }
+            }
+            loaded = true
         }
-        loaded = true
+    }
+
+    /** Ensures [init] has run off the main thread before UI surfaces like Page 0 read state. */
+    suspend fun ensureLoadedAsync(context: Context) {
+        if (loaded) return
+        val appContext = context.applicationContext
+        withContext(Dispatchers.IO) {
+            if (!loaded) init(appContext)
+        }
     }
 
     private fun ensureLoaded(context: Context) {

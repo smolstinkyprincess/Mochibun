@@ -1120,7 +1120,7 @@ private fun NonRootModeBanner() {
         Text(
             text = "♡ Standard (Non-Root) Mode ♡",
             color = ActiveTheme.accentDeep,
-            fontSize = 12.5.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()

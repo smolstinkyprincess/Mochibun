@@ -50,7 +50,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -78,6 +77,7 @@ import one.crinklecod.mochibun.R
 import one.crinklecod.mochibun.data.model.FavoriteFolder
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.model.LauncherApp
+import one.crinklecod.mochibun.ui.components.rememberAppIcon
 import one.crinklecod.mochibun.ui.theme.accentDeep
 import one.crinklecod.mochibun.ui.theme.cardBorderColor
 import one.crinklecod.mochibun.ui.theme.focusedContainerColor
@@ -693,7 +693,6 @@ fun FavoriteFolderDialog(
                             Modifier
                         }
                     )
-                    .graphicsLayer { clip = false }
                     .pointerInput(Unit) { detectTapGestures { } },
                 contentAlignment = Alignment.Center
             ) {
@@ -712,7 +711,6 @@ fun FavoriteFolderDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .graphicsLayer { clip = false }
                         .padding(
                             top = if (isMainView) 6.dp else 24.dp,
                             bottom = if (isMainView) FOLDER_CARD_INNER_BOTTOM else 16.dp,
@@ -796,8 +794,7 @@ fun FavoriteFolderDialog(
                                     state = pickerListState,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 240.dp)
-                                        .graphicsLayer { clip = false },
+                                        .heightIn(max = 240.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     itemsIndexed(
@@ -942,8 +939,7 @@ fun FavoriteFolderDialog(
                             // Main Vertical Scaled-Down App Drawer List Folder View
                             Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .graphicsLayer { clip = false },
+                                    .fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 // Folder Header: — ♡ [Folder Title] ♡ —
@@ -951,7 +947,6 @@ fun FavoriteFolderDialog(
                                 val headerShape = RoundedCornerShape(12.dp)
                                 Box(
                                     modifier = Modifier
-                                        .graphicsLayer { clip = false }
                                         .softGlowFocus(
                                             isSelected = isHeaderFocused,
                                             cornerRadius = 12.dp,
@@ -973,7 +968,7 @@ fun FavoriteFolderDialog(
                                 ) {
                                     Text(
                                         text = "— ♡ ${folder.name.ifBlank { "Favorites" }} ♡ —",
-                                        fontSize = 16.5.sp,
+                                        fontSize = 17.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = ActiveTheme.accentDeep,
                                         maxLines = 1,
@@ -984,7 +979,7 @@ fun FavoriteFolderDialog(
                                 if (managing) {
                                     Text(
                                         text = "Edit mode: tap an app to remove ♡",
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = destructiveColor,
                                         modifier = Modifier.padding(top = 2.dp)
@@ -1009,7 +1004,6 @@ fun FavoriteFolderDialog(
                                 val watermarkColor = theme.accentDeep.copy(alpha = 0.08f)
                                 val trayModifier = Modifier
                                     .fillMaxWidth()
-                                    .graphicsLayer { clip = false }
                                     // background/border only, no clip(): the focus halo of an
                                     // edge charm has to spill over the tray rim.
                                     .background(ActiveTheme.background.copy(alpha = 0.65f), trayShape)
@@ -1163,8 +1157,7 @@ fun FavoriteFolderDialog(
                     PixelRibbonBow(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .offset(y = (-12).dp)
-                            .graphicsLayer { clip = false },
+                            .offset(y = (-12).dp),
                         width = 34.dp,
                         height = 28.dp
                     )
@@ -1196,7 +1189,6 @@ fun FavoriteFolderDialog(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = CLOSE_PILL_BOTTOM_INSET)
-                        .graphicsLayer { clip = false }
                         .width(154.dp)
                 )
             }
@@ -1415,12 +1407,15 @@ private fun FolderTrayCharm(
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                bitmap = app.imageBitmap,
-                contentDescription = app.name,
-                filterQuality = FilterQuality.None,
-                modifier = Modifier.size(CHARM_ICON_SIZE)
-            )
+            val icon = rememberAppIcon(app)
+            if (icon != null) {
+                Image(
+                    bitmap = icon,
+                    contentDescription = app.name,
+                    filterQuality = FilterQuality.None,
+                    modifier = Modifier.size(CHARM_ICON_SIZE)
+                )
+            }
         }
 
         if (managing) {
@@ -1502,7 +1497,6 @@ private fun FolderPickerAppRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = isFocused, cornerRadius = 12.dp)
             .clip(rowShape)
             .background(
@@ -1517,18 +1511,23 @@ private fun FolderPickerAppRow(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(
-            bitmap = app.imageBitmap,
-            contentDescription = app.name,
-            filterQuality = FilterQuality.None,
-            modifier = Modifier.size(32.dp)
-        )
+        val icon = rememberAppIcon(app)
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = app.name,
+                filterQuality = FilterQuality.None,
+                modifier = Modifier.size(32.dp)
+            )
+        } else {
+            Spacer(Modifier.size(32.dp))
+        }
         Spacer(Modifier.width(10.dp))
         Text(
             text = app.name,
             color = ActiveTheme.textPrimary,
             fontWeight = FontWeight.Bold,
-            fontSize = 13.5.sp,
+            fontSize = 14.sp,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

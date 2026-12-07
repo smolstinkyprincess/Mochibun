@@ -295,6 +295,74 @@ object TypographyManager {
         return dir
     }
 
+    /**
+     * Cold-start fast path: loads only the currently selected font when it is a bundle or drop-in
+     * font, skipping directory scans, `README.txt` creation, and unused `Typeface.createFromFile()`
+     * calls until Typography settings or Theme Studio opens.
+     */
+    fun loadActiveFontInBackground(context: Context) {
+        val appContext = context.applicationContext
+        val activeId = PreferencesManager.getThemeFontFamily(appContext)
+        if (isBuiltInFontId(activeId)) return
+        ioScope.launch {
+            loadFontIfNeeded(appContext, activeId)
+        }
+    }
+
+    /**
+     * Ensures a single non-built-in font [fontId] is present in [options] without scanning the
+     * entire fonts folder. Call off the main thread.
+     */
+    fun loadFontIfNeeded(context: Context, fontId: String) {
+        if (isBuiltInFontId(fontId)) return
+        if (_options.value.any { it.id == fontId }) return
+        val appContext = context.applicationContext
+        when {
+            fontId == BUNDLE_FONT_ID -> refreshBundleFontOption(appContext)
+            fontId.startsWith(CUSTOM_ID_PREFIX) -> {
+                val fileName = fontId.removePrefix(CUSTOM_ID_PREFIX)
+                if (fileName.isBlank() || fileName.contains('/') || fileName.contains('\\') || fileName == "..") {
+                    return
+                }
+                val candidate = findCustomFontFile(appContext, fileName) ?: return
+                synchronized(scanLock) {
+                    if (_options.value.any { it.id == fontId }) return
+                    try {
+                        val typeface = typefaceLoader(candidate) ?: return
+                        val option = TypographyOption(
+                            id = fontId,
+                            name = candidate.nameWithoutExtension.replace("_", " ").replace("-", " "),
+                            subtitle = "Custom Drop-in (${(candidate.length() / 1024).coerceAtLeast(1)} KB)",
+                            sampleText = "あA 12:00",
+                            fontFamily = FontFamily(typeface),
+                            isExternal = true,
+                            file = candidate
+                        )
+                        _options.value = _options.value + option
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed loading active custom font: ${candidate.name}", e)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isBuiltInFontId(id: String): Boolean =
+        id == "maruminyam" || BuiltInTypographyOptions.any { it.id == id }
+
+    private fun findCustomFontFile(context: Context, fileName: String): File? {
+        val primaryDir = context.getExternalFilesDir(FONTS_DIR_NAME)
+            ?: File(context.filesDir, FONTS_DIR_NAME)
+        val primaryCandidate = File(primaryDir, fileName)
+        if (primaryCandidate.isFile) return primaryCandidate
+        return try {
+            val secondary = File(Environment.getExternalStorageDirectory(), "Mochibun/fonts/$fileName")
+            if (secondary.isFile && secondary.canRead()) secondary else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Schedules [scanFonts] on [Dispatchers.IO] so startup never blocks the main thread. */
     fun scanFontsInBackground(context: Context) {
         val appContext = context.applicationContext

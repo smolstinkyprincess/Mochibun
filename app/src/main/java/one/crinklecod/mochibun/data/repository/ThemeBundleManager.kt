@@ -369,8 +369,12 @@ object ThemeBundleManager {
             var hasCursor = false
             var hasMascot = false
             var hasCardBorder = false
-            var mascotBytes: ByteArray? = null
-            var cardBorderBytes: ByteArray? = null
+            var mascotPreview: Bitmap? = null
+            var cardBorderPreview: Bitmap? = null
+            // Only populated in the rare case where mascot.png precedes manifest.json in the ZIP;
+            // decoded and cleared immediately once manifest.json is read so buffers never pile up.
+            var pendingMascotBuffer: ByteArray? = null
+            var pendingMascotLength = 0
             var hasFont = false
             val soundCues = mutableSetOf<SoundEffect>()
 
@@ -381,42 +385,59 @@ object ThemeBundleManager {
                         MANIFEST_ENTRY -> {
                             val text = readBytesBounded(zipIn, MAX_MANIFEST_BYTES, totalBytes)
                                 .toString(Charsets.UTF_8)
-                            manifest = bundleJsonFormat.decodeFromString<MochibunBundleManifest>(text)
+                            val parsed = bundleJsonFormat.decodeFromString<MochibunBundleManifest>(text)
+                            manifest = parsed
+                            pendingMascotBuffer?.let { buf ->
+                                mascotPreview = decodeMascotFirstFramePreview(buf, pendingMascotLength, parsed)
+                                pendingMascotBuffer = null
+                                pendingMascotLength = 0
+                            }
                         }
                         WALLPAPER_ENTRY -> {
-                            val wallBytes = readBytesBounded(zipIn, MAX_WALLPAPER_BYTES, totalBytes)
+                            val captured = DirectByteArrayOutputStream()
+                            copyBounded(zipIn, captured, MAX_WALLPAPER_BYTES, totalBytes)
+                            val wallBuf = captured.rawBuffer()
+                            val wallLen = captured.size()
                             val opts = BitmapFactory.Options().apply {
                                 inJustDecodeBounds = true
                             }
-                            BitmapFactory.decodeByteArray(wallBytes, 0, wallBytes.size, opts)
+                            BitmapFactory.decodeByteArray(wallBuf, 0, wallLen, opts)
                             val sample = calculateInSampleSize(opts, 120, 200)
                             val decodeOpts = BitmapFactory.Options().apply {
                                 inSampleSize = sample
                                 inPreferredConfig = Bitmap.Config.RGB_565 // Conserves graphics memory on MT6761
                             }
-                            wallpaperBitmap = BitmapFactory.decodeByteArray(wallBytes, 0, wallBytes.size, decodeOpts)
+                            wallpaperBitmap = BitmapFactory.decodeByteArray(wallBuf, 0, wallLen, decodeOpts)
                         }
                         CURSOR_GIF_ENTRY, CURSOR_PNG_ENTRY -> {
                             copyBounded(zipIn, DISCARD_OUTPUT_STREAM, MAX_CURSOR_BYTES, totalBytes)
                             hasCursor = true
                         }
                         MASCOT_ENTRY -> {
-                            val captured = ByteArrayOutputStream()
+                            val captured = DirectByteArrayOutputStream()
                             val withinLimit = readMascotEntry(zipIn, captured, totalBytes)
-                            if (withinLimit) {
-                                val bytes = captured.toByteArray()
-                                if (MascotAtlasValidator.readPngSize(bytes) != null) {
+                            if (withinLimit && captured.size() >= 24) {
+                                val buf = captured.rawBuffer()
+                                val len = captured.size()
+                                if (MascotAtlasValidator.readPngSize(buf) != null) {
                                     hasMascot = true
-                                    mascotBytes = bytes
+                                    val currentManifest = manifest
+                                    if (currentManifest != null) {
+                                        mascotPreview = decodeMascotFirstFramePreview(buf, len, currentManifest)
+                                    } else {
+                                        pendingMascotBuffer = buf
+                                        pendingMascotLength = len
+                                    }
                                 }
                             }
                         }
                         CARD_BORDER_ENTRY -> {
-                            val captured = ByteArrayOutputStream()
+                            val captured = DirectByteArrayOutputStream()
                             val withinLimit = readCardBorderEntry(zipIn, captured, totalBytes)
-                            if (withinLimit) {
-                                val bytes = captured.toByteArray()
-                                val pngSize = MascotAtlasValidator.readPngSize(bytes)
+                            if (withinLimit && captured.size() >= 24) {
+                                val buf = captured.rawBuffer()
+                                val len = captured.size()
+                                val pngSize = MascotAtlasValidator.readPngSize(buf)
                                 if (pngSize != null && CustomCardBorderManager.validateDimensions(
                                         pngSize.first,
                                         pngSize.second,
@@ -424,7 +445,7 @@ object ThemeBundleManager {
                                     ).isSuccess
                                 ) {
                                     hasCardBorder = true
-                                    cardBorderBytes = bytes
+                                    cardBorderPreview = decodeBoundedThumbnail(buf, len)
                                 }
                             }
                         }
@@ -453,12 +474,6 @@ object ThemeBundleManager {
             if (parsedManifest == null) {
                 Result.failure(IllegalArgumentException("Invalid .mochibundle bundle: missing manifest.json"))
             } else {
-                val mascotPreview = if (hasMascot) {
-                    mascotBytes?.let { decodeMascotFirstFramePreview(it, parsedManifest) }
-                } else null
-                val cardBorderPreview = if (hasCardBorder) {
-                    cardBorderBytes?.let { decodeBoundedThumbnail(it) }
-                } else null
                 Result.success(
                     BundlePreviewData(
                         manifest = parsedManifest,
@@ -675,6 +690,7 @@ object ThemeBundleManager {
                 p.fontFamilyId
                     ?.takeIf { it.isNotBlank() && it != TypographyManager.BUNDLE_FONT_ID }
                     ?.let { requestedFontId ->
+                        TypographyManager.loadFontIfNeeded(context, requestedFontId)
                         if (TypographyManager.options.value.any { it.id == requestedFontId }) {
                             PreferencesManager.setThemeFontFamily(context, requestedFontId)
                         }
@@ -882,6 +898,7 @@ object ThemeBundleManager {
 
     private fun decodeMascotFirstFramePreview(
         bytes: ByteArray,
+        length: Int,
         manifest: MochibunBundleManifest
     ): Bitmap? {
         return try {
@@ -897,10 +914,10 @@ object ThemeBundleManager {
                 inSampleSize = sample
             }
             val decoder = if (Build.VERSION.SDK_INT >= 31) {
-                ByteArrayInputStream(bytes).use { BitmapRegionDecoder.newInstance(it) }
+                ByteArrayInputStream(bytes, 0, length).use { BitmapRegionDecoder.newInstance(it) }
             } else {
                 @Suppress("DEPRECATION")
-                BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false)
+                BitmapRegionDecoder.newInstance(bytes, 0, length, false)
             } ?: return null
             try {
                 decoder.decodeRegion(Rect(0, 0, fw, fh), decodeOpts)
@@ -912,19 +929,24 @@ object ThemeBundleManager {
         }
     }
 
-    private fun decodeBoundedThumbnail(bytes: ByteArray): Bitmap? {
+    private fun decodeBoundedThumbnail(bytes: ByteArray, length: Int): Bitmap? {
         return try {
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            BitmapFactory.decodeByteArray(bytes, 0, length, boundsOpts)
             if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return null
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(boundsOpts, 96, 96)
             }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            BitmapFactory.decodeByteArray(bytes, 0, length, decodeOpts)
         } catch (_: Throwable) {
             null
         }
     }
+}
+
+/** Exposes [ByteArrayOutputStream]'s backing array directly to avoid a second full-buffer copy. */
+private class DirectByteArrayOutputStream : ByteArrayOutputStream() {
+    fun rawBuffer(): ByteArray = buf
 }
 
 /** Adds every byte read to the whole-bundle total and fails once the bundle is too big. */

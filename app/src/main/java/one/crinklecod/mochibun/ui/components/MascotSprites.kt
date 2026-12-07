@@ -4,17 +4,24 @@ import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import android.os.Build
 import android.util.Log
+import androidx.collection.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import java.io.FileInputStream
+import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -88,7 +95,15 @@ sealed interface MascotSpriteSource {
 /** A decoded atlas ready to draw. [layout] is in the decoded image's pixels. */
 class MascotAtlas(val image: ImageBitmap, val layout: MascotAtlasLayout)
 
-/** One frame to draw: where it is in the atlas. */
+/** A single decoded animation row (all frames for one [MascotAnimSlot], laid out left to right). */
+class MascotRowStrip(
+    val image: ImageBitmap,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val frames: Int
+)
+
+/** One frame to draw: where it is in the atlas or row strip. */
 @Immutable
 data class MascotFrame(val srcOffset: IntOffset, val srcSize: IntSize)
 
@@ -156,17 +171,50 @@ object MascotAtlasMath {
             srcSize = IntSize(layout.frameWidth, layout.frameHeight)
         )
     }
+
+    /**
+     * Frame index inside a reaction row strip while the reaction is still playing
+     * ([REACTION_LOOPS] loops from [reactionStartTick]), or `null` once it has finished.
+     */
+    fun reactionFrameIndex(
+        reactionFrames: Int,
+        reactionStartTick: Int,
+        tick: Int,
+        staticFrames: Boolean = false
+    ): Int? {
+        val count = reactionFrames.coerceAtLeast(1)
+        val elapsed = ticksSince(tick, reactionStartTick)
+        if (elapsed >= count * REACTION_LOOPS) return null
+        return if (staticFrames) 0 else elapsed % count
+    }
+
+    /** Source rectangle of frame [frameIndex] inside a single-row [MascotRowStrip] (`y = 0`). */
+    fun rowFrameRect(frameWidth: Int, frameHeight: Int, frames: Int, frameIndex: Int): MascotFrame {
+        val col = Math.floorMod(frameIndex, frames.coerceAtLeast(1))
+        return MascotFrame(
+            srcOffset = IntOffset(col * frameWidth, 0),
+            srcSize = IntSize(frameWidth, frameHeight)
+        )
+    }
 }
 
 /**
- * Holds the single decoded mascot atlas for the whole app (Home, widgets, dialogs all share it).
- * Decoding runs on [Dispatchers.IO]; switching source drops the old bitmap reference.
+ * Holds decoded mascot sprite rows for the whole app (Home, widgets, dialogs all share it).
+ * Decodes only the active mood row + reaction row on demand via [BitmapRegionDecoder] into a
+ * 2-row LRU cache (~512 KB–1.0 MB CPU+GPU vs ~4.0 MB for the full 8-row sheet), and caps
+ * custom atlas frames at <= [MAX_DECODED_FRAME_PX] via `inSampleSize`.
  */
 object MascotSpriteStore {
     private const val TAG = "MascotSpriteStore"
 
-    /** Built-in atlas decode: 1024 x 2048 -> 512 x 1024 (128 px frames, ~2 MB instead of 8 MB). */
+    /** Built-in atlas decode: 1024 x 2048 -> 128 px frames (512 x 128 per row strip). */
     const val BUILT_IN_SAMPLE_SIZE = 2
+
+    /** Maximum decoded frame width/height (px) for both built-in and custom atlases. */
+    const val MAX_DECODED_FRAME_PX = 128
+
+    /** Keep at most active mood row + active reaction row in memory at once. */
+    private const val MAX_CACHED_ROWS = 2
 
     private val _source = MutableStateFlow<MascotSpriteSource>(MascotSpriteSource.BuiltIn)
     val source: StateFlow<MascotSpriteSource> = _source.asStateFlow()
@@ -180,26 +228,76 @@ object MascotSpriteStore {
     private var cached: Pair<MascotSpriteSource, MascotAtlas>? = null
 
     @Volatile
+    private var cachedRowSource: MascotSpriteSource? = null
+
+    private val rowCache = LruCache<Int, MascotRowStrip>(MAX_CACHED_ROWS)
+
+    @Volatile
+    private var validatedCustomSource: Pair<MascotSpriteSource.Custom, Boolean>? = null
+
+    @Volatile
     private var staticFramesOnly: Boolean? = null
 
-    /** Selects the active art. The old atlas is released when the new one loads. */
+    /** Power-of-two `inSampleSize` so neither frame dimension exceeds [maxFramePx]. */
+    internal fun computeSampleSize(
+        frameWidth: Int,
+        frameHeight: Int,
+        maxFramePx: Int = MAX_DECODED_FRAME_PX
+    ): Int {
+        var sample = 1
+        while (frameWidth / sample > maxFramePx || frameHeight / sample > maxFramePx) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    /** Selects the active art. Old cached rows are evicted immediately when the source changes. */
     fun setSource(source: MascotSpriteSource) {
+        val changed = _source.value != source
         _source.value = source
         _dialogue.value = (source as? MascotSpriteSource.Custom)?.dialogue
+        if (changed) {
+            synchronized(rowCache) {
+                rowCache.evictAll()
+                cachedRowSource = null
+            }
+            validatedCustomSource = null
+        }
     }
 
     /** The already-decoded atlas for [source], if any (no disk access). */
     fun cachedAtlas(source: MascotSpriteSource): MascotAtlas? =
         cached?.takeIf { it.first == source }?.second
 
-    /** Drops the cached atlas bitmap under critical memory pressure; reloads on next draw. */
+    /** The already-decoded row strip for [source] and [slot], if any (no disk access). */
+    fun cachedRow(source: MascotSpriteSource, slot: MascotAnimSlot): MascotRowStrip? {
+        val row = rowIndexFor(source, slot)
+        synchronized(rowCache) {
+            if (cachedRowSource != source) return null
+            return rowCache.get(row)
+        }
+    }
+
+    /** Drops cached mascot bitmaps under critical memory pressure; reloads on next draw. */
     fun clearCache() {
         cached = null
+        synchronized(rowCache) {
+            rowCache.evictAll()
+            cachedRowSource = null
+        }
+        validatedCustomSource = null
+    }
+
+    private fun rowIndexFor(source: MascotSpriteSource, slot: MascotAnimSlot): Int {
+        val layout = when (source) {
+            MascotSpriteSource.BuiltIn -> MascotAtlasLayout.BUILT_IN
+            is MascotSpriteSource.Custom -> source.layout
+        }
+        return MascotAtlasMath.slotLayout(layout, slot).row
     }
 
     /**
-     * ~1 GB phones show the first frame only, matching how they skip animated GIFs elsewhere
-     * (see MochibunApp's image loader).
+     * ~1 GB phones show the first frame only, matching how they skip animated GIFs elsewhere.
      */
     fun isStaticFramesOnly(context: Context): Boolean {
         staticFramesOnly?.let { return it }
@@ -208,7 +306,36 @@ object MascotSpriteStore {
         return isOneGbClassDevice(info.totalMem).also { staticFramesOnly = it }
     }
 
-    /** Decodes (or reuses) the atlas for [source]. A broken custom atlas falls back to built-in. */
+    /** Decodes (or reuses) a single row strip for [source] and [slot]. Falls back to built-in on error. */
+    suspend fun loadRow(
+        context: Context,
+        source: MascotSpriteSource,
+        slot: MascotAnimSlot
+    ): MascotRowStrip? = withContext(Dispatchers.IO) {
+        loadLock.withLock {
+            cachedRow(source, slot)?.let { return@withLock it }
+            val strip = decodeRow(context, source, slot)
+                ?: if (source != MascotSpriteSource.BuiltIn) {
+                    Log.w(TAG, "Custom mascot row unreadable, falling back to built-in Mochibunny")
+                    decodeRow(context, MascotSpriteSource.BuiltIn, slot)
+                } else {
+                    null
+                }
+            if (strip != null) {
+                val row = rowIndexFor(source, slot)
+                synchronized(rowCache) {
+                    if (cachedRowSource != source) {
+                        rowCache.evictAll()
+                        cachedRowSource = source
+                    }
+                    rowCache.put(row, strip)
+                }
+            }
+            strip
+        }
+    }
+
+    /** Decodes (or reuses) the full atlas for [source]. Prefer [loadRow] for rendering. */
     suspend fun load(context: Context, source: MascotSpriteSource): MascotAtlas? = withContext(Dispatchers.IO) {
         loadLock.withLock {
             cachedAtlas(source)?.let { return@withLock it }
@@ -225,6 +352,106 @@ object MascotSpriteStore {
         }
     }
 
+    private fun isValidCustomSource(source: MascotSpriteSource.Custom): Boolean {
+        validatedCustomSource?.takeIf { it.first == source }?.let { return it.second }
+        val valid = if (!source.file.isFile) {
+            false
+        } else {
+            val (w, h) = decodeImageBounds(source.file) ?: (0 to 0)
+            val max = MascotAtlasValidator.MAX_ATLAS_PX
+            val ok = w > 0 && h > 0 && w <= max && h <= max && source.layout.fitsIn(w, h)
+            if (!ok) {
+                Log.w(TAG, "Custom atlas ${w}x$h rejected before decoding")
+            }
+            ok
+        }
+        validatedCustomSource = source to valid
+        return valid
+    }
+
+    private fun decodeRow(
+        context: Context,
+        source: MascotSpriteSource,
+        slot: MascotAnimSlot
+    ): MascotRowStrip? = try {
+        when (source) {
+            MascotSpriteSource.BuiltIn -> {
+                val layout = MascotAtlasLayout.BUILT_IN
+                val slotLayout = MascotAtlasMath.slotLayout(layout, slot)
+                val rect = Rect(
+                    0,
+                    slotLayout.row * layout.frameHeight,
+                    slotLayout.frames * layout.frameWidth,
+                    (slotLayout.row + 1) * layout.frameHeight
+                )
+                @android.annotation.SuppressLint("ResourceType")
+                val bmp = context.resources.openRawResource(R.drawable.mochibunny_atlas).use { stream ->
+                    decodeRegionFromStream(stream, rect, BUILT_IN_SAMPLE_SIZE)
+                }
+                bmp?.let { toRowStrip(it, slotLayout.frames) }
+            }
+            is MascotSpriteSource.Custom -> {
+                if (!isValidCustomSource(source)) {
+                    null
+                } else {
+                    val layout = source.layout
+                    val slotLayout = MascotAtlasMath.slotLayout(layout, slot)
+                    val sample = computeSampleSize(layout.frameWidth, layout.frameHeight)
+                    val rect = Rect(
+                        0,
+                        slotLayout.row * layout.frameHeight,
+                        slotLayout.frames * layout.frameWidth,
+                        (slotLayout.row + 1) * layout.frameHeight
+                    )
+                    val bmp = FileInputStream(source.file).use { stream ->
+                        decodeRegionFromStream(stream, rect, sample)
+                    }
+                    bmp?.let { toRowStrip(it, slotLayout.frames) }
+                }
+            }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "Failed to decode mascot row $slot from $source", e)
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "Out of memory decoding mascot row $slot from $source", e)
+        null
+    }
+
+    private fun decodeRegionFromStream(stream: InputStream, rect: Rect, sampleSize: Int): Bitmap? {
+        val decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            BitmapRegionDecoder.newInstance(stream)
+        } else {
+            @Suppress("DEPRECATION")
+            BitmapRegionDecoder.newInstance(stream, false)
+        } ?: return null
+        return try {
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            decoder.decodeRegion(rect, opts)
+        } finally {
+            decoder.recycle()
+        }
+    }
+
+    private fun toRowStrip(bitmap: Bitmap, frames: Int): MascotRowStrip? {
+        val count = frames.coerceAtLeast(1)
+        val fw = bitmap.width / count
+        val fh = bitmap.height
+        if (fw <= 0 || fh <= 0) {
+            bitmap.recycle()
+            return null
+        }
+        return MascotRowStrip(
+            image = bitmap.asImageBitmap(),
+            frameWidth = fw,
+            frameHeight = fh,
+            frames = count
+        )
+    }
+
     private fun decode(context: Context, source: MascotSpriteSource): MascotAtlas? = try {
         when (source) {
             MascotSpriteSource.BuiltIn -> {
@@ -236,19 +463,16 @@ object MascotSpriteStore {
                     ?.let { toAtlas(it, MascotAtlasLayout.BUILT_IN.downsampled(BUILT_IN_SAMPLE_SIZE)) }
             }
             is MascotSpriteSource.Custom -> {
-                if (!source.file.isFile) {
+                if (!isValidCustomSource(source)) {
                     null
                 } else {
-                    // Bounds first: never decode pixels of something oversized or off-layout
-                    val (w, h) = decodeImageBounds(source.file) ?: (0 to 0)
-                    val max = MascotAtlasValidator.MAX_ATLAS_PX
-                    if (w <= 0 || h <= 0 || w > max || h > max || !source.layout.fitsIn(w, h)) {
-                        Log.w(TAG, "Custom atlas ${w}x$h rejected before decoding")
-                        null
-                    } else {
-                        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                        BitmapFactory.decodeFile(source.file.path, opts)?.let { toAtlas(it, source.layout) }
+                    val sample = computeSampleSize(source.layout.frameWidth, source.layout.frameHeight)
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
                     }
+                    BitmapFactory.decodeFile(source.file.path, opts)
+                        ?.let { toAtlas(it, source.layout.downsampled(sample)) }
                 }
             }
         }
@@ -276,6 +500,19 @@ internal fun decodeImageBounds(file: File): Pair<Int, Int>? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, opts)
     return if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+}
+
+/** Decodes only the requested [slot]'s row strip (2-row LRU shared app-wide). */
+@Composable
+fun rememberMascotRow(slot: MascotAnimSlot): MascotRowStrip? {
+    val context = LocalContext.current
+    val source by MascotSpriteStore.source.collectAsState()
+    val initial = remember(source, slot) { MascotSpriteStore.cachedRow(source, slot) }
+    val strip by produceState(initial, source, slot) {
+        value = MascotSpriteStore.cachedRow(source, slot)
+            ?: MascotSpriteStore.loadRow(context.applicationContext, source, slot)
+    }
+    return strip
 }
 
 /** The active mascot atlas, shared app-wide. Null only until the first decode finishes. */

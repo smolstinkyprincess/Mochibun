@@ -12,7 +12,6 @@ kotlin = "2.2.10"
 composeBom = "2026.02.01"
 foundation = "1.12.1"
 kaml = "0.72.0"
-coil = "2.6.0"
 profileinstaller = "1.4.1"
 
 [libraries]
@@ -34,8 +33,6 @@ androidx-compose-foundation = { group = "androidx.compose.foundation", name = "f
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 kaml = { group = "com.charleskorn.kaml", name = "kaml", version.ref = "kaml" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version = "1.7.3" }
-coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
-coil-gif = { group = "io.coil-kt", name = "coil-gif", version.ref = "coil" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

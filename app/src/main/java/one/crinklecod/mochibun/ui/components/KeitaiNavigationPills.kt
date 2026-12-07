@@ -59,7 +59,7 @@ private fun KeitaiNavPill(
     fun Glyph(text: String, glyphModifier: Modifier = Modifier) = Text(
         text = text,
         modifier = glyphModifier,
-        fontSize = 12.5.sp,
+        fontSize = 12.sp,
         fontWeight = FontWeight.Bold,
         color = textColor,
         maxLines = 1

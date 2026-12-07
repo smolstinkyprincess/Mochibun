@@ -1,83 +1,55 @@
-# Preserve Android entry points and system services
--keep public class * extends android.app.Activity
--keep public class * extends android.app.Service
--keep class * extends android.content.BroadcastReceiver { *; }
--keep public class * extends android.inputmethodservice.InputMethodService
+# =====================================================================
+# Mochibun Release R8 Rules
+# Manifest components (Application, Activities, Services, BroadcastReceivers,
+# InputMethodService, NotificationListenerService, AccessibilityService) and
+# XML-inflated Views are kept automatically by AGP's aapt2 rules.
+# kotlinx.serialization (kotlinx-serialization-common.pro) and libsu (core AAR)
+# ship their own targeted consumer ProGuard rules.
+# =====================================================================
 
-# Keep ViewModels and their constructors for reflection instantiation by ViewModelProvider
--keep class * extends androidx.lifecycle.ViewModel {
-    <init>(...);
+# ViewModel subclasses instantiated reflectively by ViewModelProvider
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    <init>();
+    <init>(android.app.Application);
 }
 
-# Keep Mochibun's services (VirtualCursorService, IME, notification listener) and LSPosed hooks
-# (MochibunKeyHook, MochibunSystemUiHook, ActiveHookTheme) intact
--keep class one.crinklecod.mochibun.service.** { *; }
--keep class one.crinklecod.mochibun.xposed.** { *; }
-# SystemUI hook modules (already covered by xposed.** above; listed explicitly for clarity)
--keep class one.crinklecod.mochibun.xposed.systemui.** { *; }
--keep class one.crinklecod.mochibun.data.repository.HardwareRemapManager { *; }
--keep class one.crinklecod.mochibun.core.util.MochibunSystemActions { *; }
+# LSPosed / Xposed entry points listed in assets/xposed_init.
+# de.robv.android.xposed.** is compileOnly (provided at runtime by LSPosed).
+-dontwarn de.robv.android.xposed.**
+-keep class one.crinklecod.mochibun.xposed.MochibunKeyHook {
+    public <init>();
+    public void handleLoadPackage(de.robv.android.xposed.callbacks.XC_LoadPackage$LoadPackageParam);
+}
+-keep class one.crinklecod.mochibun.xposed.MochibunSystemUiHook {
+    public <init>();
+    public void handleLoadPackage(de.robv.android.xposed.callbacks.XC_LoadPackage$LoadPackageParam);
+}
+-keepclassmembers class * extends de.robv.android.xposed.XC_MethodHook {
+    protected void beforeHookedMethod(de.robv.android.xposed.XC_MethodHook$MethodHookParam);
+    protected void afterHookedMethod(de.robv.android.xposed.XC_MethodHook$MethodHookParam);
+}
+-keepclassmembers class * extends de.robv.android.xposed.XC_MethodReplacement {
+    protected java.lang.Object replaceHookedMethod(de.robv.android.xposed.XC_MethodHook$MethodHookParam);
+}
 
-# Quickstep Recents & SystemUI interfaces
--keep class com.android.quickstep.** { *; }
--dontwarn com.android.quickstep.**
--keep class com.android.systemui.shared.** { *; }
--dontwarn com.android.systemui.shared.**
+# Quickstep SystemUI AIDL binder interface (TouchInteractionService is kept by aapt2)
+-keep interface com.android.systemui.shared.recents.IOverviewProxy { *; }
+-keep class com.android.systemui.shared.recents.IOverviewProxy$Stub { *; }
 
-# Preserve Compose inspection suppression (R8 keeps runtime-needed entries via Compose consumer rules)
+# Keep generic signatures and runtime annotations required by kotlinx.serialization / kaml
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
+
+# Targeted serialization safety for Mochibun's @Serializable models (YAML themes,
+# .mochibundle manifests, lid LED animations/rules, and custom stickers).
+-if @kotlinx.serialization.Serializable class one.crinklecod.mochibun.**
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class one.crinklecod.mochibun.**
+-keep class <1>$$serializer {
+    *;
+}
+
+# Optional JVM / platform references in Compose tooling & kaml
 -dontwarn androidx.compose.**
-
-# Keep reflection hooks used for launcher shortcuts and package querying
--keepclassmembers class * {
-    public <init>(android.content.Context, android.util.AttributeSet);
-}
-
-# libsu: preserve shell internals and reflection entry points
--keep class com.topjohnwu.superuser.** { *; }
--dontwarn com.topjohnwu.superuser.**
-
-# kotlinx.serialization
--keepclassmembers class * {
-    kotlinx.serialization.KSerializer serializer(...);
-}
--keepclassmembers class * implements kotlinx.serialization.KSerializer {
-    <fields>;
-}
--keepclassmembers class * {
-    static ** Companion;
-}
--keepclassmembers class * {
-    synthetic <init>(...);
-}
--keep class one.crinklecod.mochibun.data.model.MochibunBundleManifest { *; }
--keep class one.crinklecod.mochibun.data.model.BundleMascotConfig { *; }
--keep class one.crinklecod.mochibun.data.model.BundleMascotSlot { *; }
--keep class one.crinklecod.mochibun.data.model.BundleMascotDialogue { *; }
--keep class one.crinklecod.mochibun.data.model.BundleGreetingConfig { *; }
--keep class one.crinklecod.mochibun.data.model.BundlePaletteConfig { *; }
--keep class one.crinklecod.mochibun.data.model.BundleCursorConfig { *; }
--keep class one.crinklecod.mochibun.data.model.YamlTheme { *; }
--keep class one.crinklecod.mochibun.data.model.YamlThemeColors { *; }
--keep class one.crinklecod.mochibun.data.model.YamlThemeDecorations { *; }
--keep class one.crinklecod.mochibun.data.model.LidLedAnimation { *; }
--keep class one.crinklecod.mochibun.data.model.LidLedStep { *; }
--keep class one.crinklecod.mochibun.data.repository.BackupPreviewSummary { *; }
-
-# Annotations, generics and inner classes are needed by serialization and by reflection
-# across processes (SystemUI theme bridge, LSPosed hooks)
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
-
-# kaml (YAML parser)
 -dontwarn com.charleskorn.kaml.**
--keep class com.charleskorn.kaml.** { *; }
-
-# coil (animated cursors)
--keep class coil.decode.GifDecoder { *; }
--keep class coil.decode.AnimatedImageDecoder { *; }
-
-# Preserve LSPosed / Xposed Entry Points and Hook Classes
--keep interface de.robv.android.xposed.** { *; }
--keep class de.robv.android.xposed.** { *; }
-
-# Preserve SystemUI Theme Bridge
--keep class one.crinklecod.mochibun.ui.theme.SystemUiThemeBridge { *; }

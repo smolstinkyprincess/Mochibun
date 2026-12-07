@@ -430,4 +430,33 @@ class T9DictionaryEngineTest {
         assertEquals(listOf("emig", "emih"), engine.exact("3644").map { it.word })
         assertEquals(listOf("emigaa", "emihdd"), engine.completions("3644", 8).map { it.word })
     }
+
+    @Test
+    fun releaseForMemoryClearsSnapshotAndReloadsCleanlyWithUtf8Words() {
+        val tsv = listOf(
+            "2233\tcafé\t800",
+            "62483\tnaïve\t700",
+            "4663\tgood\t900"
+        ).joinToString("\n")
+        val engine = T9DictionaryEngine()
+        engine.loadFromReader("utf8_test", StringReader(tsv))
+        assertTrue(engine.ready)
+        assertTrue(engine.hasDictionaryWord("café"))
+        assertEquals(listOf("café"), engine.exact("2233").map { it.word })
+        assertEquals(listOf("naïve"), engine.exact("62483").map { it.word })
+
+        // Keep learned data intact across memory trim
+        engine.userStats.recordCommit("utf8_test", "café")
+        engine.releaseForMemory()
+        assertFalse(engine.ready)
+        assertTrue(engine.exact("2233").isEmpty())
+        assertFalse(engine.hasDictionaryWord("café"))
+        assertEquals(1, engine.userStats.countFor("utf8_test", "café"))
+
+        // Reloading restores full lookup behavior
+        engine.loadFromReader("utf8_test", StringReader(tsv))
+        assertTrue(engine.ready)
+        assertEquals(listOf("café"), engine.exact("2233").map { it.word })
+        assertTrue(engine.hasDictionaryWord("naïve"))
+    }
 }

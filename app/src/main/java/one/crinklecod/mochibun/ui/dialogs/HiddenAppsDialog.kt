@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import one.crinklecod.mochibun.data.model.LauncherApp
 import one.crinklecod.mochibun.ui.components.MochibunSectionHeader
+import one.crinklecod.mochibun.ui.components.rememberAppIcon
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
 import one.crinklecod.mochibun.ui.theme.selectedContainerColor
@@ -197,12 +198,17 @@ fun HiddenAppsDialog(
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    bitmap = app.imageBitmap,
-                                    contentDescription = app.name,
-                                    filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
-                                    modifier = Modifier.size(32.dp)
-                                )
+                                val icon = rememberAppIcon(app)
+                                if (icon != null) {
+                                    Image(
+                                        bitmap = icon,
+                                        contentDescription = app.name,
+                                        filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                } else {
+                                    Spacer(Modifier.size(32.dp))
+                                }
 
                                 Spacer(Modifier.width(10.dp))
 

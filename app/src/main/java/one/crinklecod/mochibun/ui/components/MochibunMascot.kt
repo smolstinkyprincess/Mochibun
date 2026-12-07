@@ -154,7 +154,7 @@ fun MochibunMascot(
     onClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val atlas = rememberMascotAtlas()
+    val baseRow = rememberMascotRow(slot)
     val staticFrames = remember(context) { MascotSpriteStore.isStaticFramesOnly(context) }
     var boopTrigger by remember { mutableIntStateOf(0) }
     var internalBounce by remember { mutableStateOf(false) }
@@ -196,6 +196,11 @@ fun MochibunMascot(
     // A caller's reaction wins; otherwise her own boop plays HAPPY
     val activeReaction = reactionSlot ?: if (internalBounce) MascotAnimSlot.HAPPY else null
     val activeReactionStart = if (reactionSlot != null) reactionStartTick else boopStartTick
+    val reactionRow = when {
+        activeReaction == null -> null
+        activeReaction == slot -> baseRow
+        else -> rememberMascotRow(activeReaction)
+    }
 
     Box(
         modifier = modifier
@@ -217,14 +222,31 @@ fun MochibunMascot(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val a = atlas ?: return@Canvas
-            val frame = MascotAtlasMath.frameFor(
-                layout = a.layout,
-                base = slot,
-                reaction = activeReaction,
-                reactionStartTick = activeReactionStart,
-                tick = frameTick(),
-                staticFrames = staticFrames
+            val tick = frameTick()
+            val reactionIdx = if (activeReaction != null && reactionRow != null) {
+                MascotAtlasMath.reactionFrameIndex(
+                    reactionFrames = reactionRow.frames,
+                    reactionStartTick = activeReactionStart,
+                    tick = tick,
+                    staticFrames = staticFrames
+                )
+            } else {
+                null
+            }
+            val strip: MascotRowStrip
+            val frameIdx: Int
+            if (reactionIdx != null && reactionRow != null) {
+                strip = reactionRow
+                frameIdx = reactionIdx
+            } else {
+                strip = baseRow ?: return@Canvas
+                frameIdx = if (staticFrames) 0 else Math.floorMod(tick, strip.frames.coerceAtLeast(1))
+            }
+            val frame = MascotAtlasMath.rowFrameRect(
+                frameWidth = strip.frameWidth,
+                frameHeight = strip.frameHeight,
+                frames = strip.frames,
+                frameIndex = frameIdx
             )
             // Fit the frame into the envelope, keeping its aspect ratio (frames may be non-square)
             val fw = frame.srcSize.width.toFloat()
@@ -233,7 +255,7 @@ fun MochibunMascot(
             val dstW = (fw * fit).roundToInt()
             val dstH = (fh * fit).roundToInt()
             drawImage(
-                image = a.image,
+                image = strip.image,
                 srcOffset = frame.srcOffset,
                 srcSize = frame.srcSize,
                 dstOffset = IntOffset(

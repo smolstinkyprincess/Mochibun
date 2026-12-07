@@ -45,6 +45,7 @@ import androidx.compose.ui.window.DialogProperties
 import one.crinklecod.mochibun.data.model.LauncherApp
 import one.crinklecod.mochibun.ui.components.curtainUnfurl
 import one.crinklecod.mochibun.ui.components.getDigitFromKeyCode
+import one.crinklecod.mochibun.ui.components.rememberAppIcon
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
 
 // long-press dialog for app actions (favorite reorder, custom icon, app info, hide, folder creation)
@@ -266,12 +267,17 @@ fun AppActionDialog(
                         .padding(bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        bitmap = app.imageBitmap,
-                        contentDescription = app.name,
-                        filterQuality = FilterQuality.None,
-                        modifier = Modifier.size(38.dp)
-                    )
+                    val icon = rememberAppIcon(app)
+                    if (icon != null) {
+                        Image(
+                            bitmap = icon,
+                            contentDescription = app.name,
+                            filterQuality = FilterQuality.None,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.size(38.dp))
+                    }
 
                     Spacer(modifier = Modifier.width(12.dp))
 

@@ -25,7 +25,7 @@ internal fun j2mePackageKey(documentUri: String): String =
 data class LauncherApp(
     val resolveInfo: ResolveInfo? = null,
     val name: String,
-    val iconBitmap: Bitmap,
+    val iconBitmap: Bitmap? = null,
     val installTime: Long = 0L,
     val j2meDocumentUri: String? = null
 ) {
@@ -41,5 +41,5 @@ data class LauncherApp(
     }
     val favoriteKey: String = "app:$packageName"
     val lowercaseName: String = name.lowercase()
-    val imageBitmap: ImageBitmap = iconBitmap.asImageBitmap()
+    val imageBitmap: ImageBitmap? = iconBitmap?.asImageBitmap()
 }

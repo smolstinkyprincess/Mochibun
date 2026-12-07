@@ -98,6 +98,9 @@ internal object SystemAccessPrefs {
     fun setBleCompanionEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_BLE_COMPANION_ENABLED, enabled).apply()
         _bleCompanionEnabled.value = enabled
+        if (enabled) {
+            one.crinklecod.mochibun.pet.PetBleCompanionServer.init(context)
+        }
     }
 
     fun isKeyHookEnabled(context: Context): Boolean =

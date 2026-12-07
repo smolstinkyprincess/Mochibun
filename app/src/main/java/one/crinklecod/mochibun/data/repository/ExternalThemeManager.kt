@@ -132,6 +132,22 @@ decorations:
         return themesDir
     }
 
+    /** True when [id] is unset or matches one of the built-in theme presets (no YAML scan needed). */
+    fun isBuiltInThemeId(id: String?): Boolean =
+        id.isNullOrBlank() || BuiltInThemeOptions.any { it.id == id }
+
+    /**
+     * Cold-start fast path: skips YAML discovery and `kaml` initialization unless the saved
+     * `theme_preset` is an external theme. Theme Studio calls [scanThemes] directly when opened.
+     */
+    fun initIfExternalThemeSelected(context: Context) {
+        val savedPreset = one.crinklecod.mochibun.data.prefs.PreferencesManager.getPrefs(context)
+            .getString(one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_THEME_PRESET, null)
+        if (!isBuiltInThemeId(savedPreset)) {
+            init(context)
+        }
+    }
+
     /**
      * Initializes external theme scanning asynchronously once per process.
      * Call [scanThemes] directly to force a rescan.

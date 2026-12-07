@@ -1137,7 +1137,7 @@ internal fun AppearanceTypographyBordersSettingsScreen(
                                     Text(
                                         text = bannerText,
                                         color = ActiveTheme.accentDeep,
-                                        fontSize = 10.5.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
@@ -1280,7 +1280,7 @@ internal fun AppearanceTypographyBordersSettingsScreen(
                     Text(
                         text = rebootDialogMessage,
                         color = ActiveTheme.textPrimary,
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(14.dp))
@@ -1612,6 +1612,9 @@ internal fun AppearanceWallpaperDecoSettingsScreen(
     val mascotSource by MascotSpriteStore.source.collectAsState()
     val hasCustomMascot = mascotSource is MascotSpriteSource.Custom
     val customStickers by CustomStickerRepository.stickers.collectAsState()
+    LaunchedEffect(Unit) {
+        CustomStickerRepository.ensureInitialized(context)
+    }
     var showCustomStickersDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(showCustomStickersDialog) {

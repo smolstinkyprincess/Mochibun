@@ -286,7 +286,6 @@ fun TransportButton(
     Box(
         modifier = modifier
             .height(36.dp)
-            .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = isFocused, cornerRadius = 18.dp)
             .clip(pillShape)
             .background(bgColor)
@@ -297,7 +296,7 @@ fun TransportButton(
     ) {
         Text(
             text = text,
-            fontSize = if (isPrimary) 15.sp else 13.5.sp,
+            fontSize = if (isPrimary) 15.sp else 14.sp,
             fontWeight = FontWeight.Bold,
             color = ActiveTheme.accentDeep,
             maxLines = 1,
@@ -321,7 +320,7 @@ private fun PlaybackArtistAndTimeRow(
     ) {
         Text(
             text = artist,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Normal,
             color = ActiveTheme.textPrimary.copy(alpha = 0.72f),
             maxLines = 1,
@@ -410,13 +409,11 @@ fun NowPlayingCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 18.dp) // space for overlapping corner mascot pin
-            .graphicsLayer { clip = false }
     ) {
         // Main Card Container (unclipped so child pill softGlowFocus halos are never clipped)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { clip = false }
                 .kawaiiCardMotifs(
                     isFocused = focusedControl != -1,
                     cornerRadius = 22.dp
@@ -434,7 +431,6 @@ fun NowPlayingCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { clip = false }
             ) {
                 // Band 1: Album Art / Pixel Disc + Track Info & Heart Progress
                 Row(
@@ -512,8 +508,7 @@ fun NowPlayingCard(
                 // Band 2: Tactile Pastel Pill Transport Controls
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { clip = false },
+                        .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -604,7 +599,6 @@ private fun NowPlayingMiniDeck(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { clip = false }
             .kawaiiCardMotifs(isFocused = focusedControl != -1, cornerRadius = 18.dp)
             .background(color = theme.cardBgColor, shape = cardShape)
             .mochibunCardBorder(
@@ -618,8 +612,7 @@ private fun NowPlayingMiniDeck(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { clip = false },
+                .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PastelMiniDiscIcon(
@@ -654,7 +647,6 @@ private fun NowPlayingMiniDeck(
                 )
             }
             Row(
-                modifier = Modifier.graphicsLayer { clip = false },
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 TransportButton(

@@ -34,8 +34,10 @@ import one.crinklecod.mochibun.core.system.TorchManager
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
 import one.crinklecod.mochibun.ui.theme.palette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Bumped after an in-place root toggle so the card re-samples quickly. */
 private val rootToggleCount = mutableIntStateOf(0)
@@ -188,6 +190,9 @@ fun QuickSettingsCard(
     // Event-driven via system broadcasts, scoped to STARTED & active Page 0 (zero polling).
     LaunchedEffect(isActivePage, refreshKey, lifecycleOwner) {
         if (!isActivePage) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            TorchManager.init(context)
+        }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             state = sampleQuickSettings(context)
             val receiver = object : BroadcastReceiver() {

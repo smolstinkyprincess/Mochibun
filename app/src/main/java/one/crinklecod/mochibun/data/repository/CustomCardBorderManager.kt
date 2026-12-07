@@ -6,21 +6,28 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -118,10 +125,22 @@ object CustomCardBorderManager {
     private val _activeBorderStyle = MutableStateFlow(CardBorderStyle.SOLID)
     val activeBorderStyle: StateFlow<CardBorderStyle> = _activeBorderStyle.asStateFlow()
 
+    private val _trimVersion = MutableStateFlow(0)
+    internal val trimVersion: StateFlow<Int> = _trimVersion.asStateFlow()
+
     private val loadLock = Mutex()
 
     @Volatile
     private var cached: Pair<CustomCardBorderSource.Custom, CustomCardBorderFrame>? = null
+
+    /**
+     * Releases the cached decoded 9-slice border frame under background memory pressure.
+     * Active composition trees reload it lazily on [Dispatchers.IO] when returning to STARTED.
+     */
+    fun clearCache() {
+        cached = null
+        _trimVersion.update { it + 1 }
+    }
 
     fun borderFile(context: Context): File = File(context.filesDir, BORDER_FILE_NAME)
 
@@ -470,13 +489,34 @@ val LocalCardBorderState = compositionLocalOf<CardBorderThemeState?> { null }
 @Composable
 fun rememberLiveCardBorderState(): CardBorderThemeState {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val style by CustomCardBorderManager.activeBorderStyle.collectAsState()
     val source by CustomCardBorderManager.source.collectAsState()
-    val frame by produceState(CustomCardBorderManager.cachedFrame(source), source) {
-        value = if (source is CustomCardBorderSource.Custom) {
-            CustomCardBorderManager.loadFrame(context.applicationContext, source)
-        } else {
-            null
+    val trimVersion by CustomCardBorderManager.trimVersion.collectAsState()
+    var isStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isStarted = true
+                Lifecycle.Event.ON_STOP -> isStarted = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val frame by produceState(
+        CustomCardBorderManager.cachedFrame(source),
+        source,
+        trimVersion,
+        isStarted
+    ) {
+        value = when {
+            source !is CustomCardBorderSource.Custom -> null
+            !isStarted -> CustomCardBorderManager.cachedFrame(source)
+            else -> CustomCardBorderManager.loadFrame(context.applicationContext, source)
         }
     }
     val activeFrame = if (source is CustomCardBorderSource.Custom) frame else null

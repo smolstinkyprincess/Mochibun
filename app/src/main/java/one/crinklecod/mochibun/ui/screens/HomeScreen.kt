@@ -230,7 +230,6 @@ fun HomeScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onGloballyPositioned { petPillBounds.root = it }
             .dismissPetPillOnOutsideTap(
                 enabledProvider = isPetPillOpenProvider,
                 consumeOutsideTapProvider = { isHomeScreenActive && homeFocusAreaProvider() == 4 },
@@ -239,6 +238,10 @@ fun HomeScreen(
             )
             .background(Color.Transparent)
     ) {
+        HomePetPillRootBounds(
+            isPetPillOpenProvider = isPetPillOpenProvider,
+            petPillBounds = petPillBounds
+        )
 
         // Main content column anchored to top within the 800px vertical envelope
         Column(
@@ -546,7 +549,6 @@ fun WelcomeHomeBanner(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { clip = false }
             .padding(top = 18.dp)
     ) {
         // Flanking sparkle accents on the far left and right
@@ -837,7 +839,6 @@ fun ClockWidget(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 2.dp)
-            .graphicsLayer { clip = false }
             .softGlowFocus(
                 isSelected = effectiveFocused,
                 cornerRadius = 18.dp,
@@ -998,7 +999,7 @@ fun FavoritesCard(
                 buildMap(folderIds.size) {
                     for (id in folderIds) {
                         val iconName = prefs.getString("custom_folder_icon_$id", null)
-                        val cached = IconPackManager.peekCachedImageBitmap(context, iconName, 96)
+                        val cached = IconPackManager.peekCachedImageBitmap(context, iconName, IconPackManager.APP_ICON_SIZE_PX)
                         if (cached != null) put(id, cached)
                     }
                 }
@@ -1016,7 +1017,7 @@ fun FavoritesCard(
             buildMap(folderIds.size) {
                 for (id in folderIds) {
                     val iconName = prefs.getString("custom_folder_icon_$id", null)
-                    put(id, IconPackManager.getCachedImageBitmap(context, iconName, 96))
+                    put(id, IconPackManager.getCachedImageBitmap(context, iconName, IconPackManager.APP_ICON_SIZE_PX))
                 }
             }
         }
@@ -1069,7 +1070,6 @@ fun FavoritesCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { clip = false }
             .padding(top = mascotTopPadding)
     ) {
         FavoritesLaceWrapper(
@@ -1215,8 +1215,7 @@ private fun FavoritesSlotRow(
 ) {
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer { clip = false },
+            .fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         // Header with decorative side divider lines: — ♡ Favorites ♡ —
@@ -1234,7 +1233,6 @@ private fun FavoritesSlotRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { clip = false }
                 .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.Top
         ) {
@@ -1343,6 +1341,22 @@ private fun HomeMascotCorner(
         reaction = mascotReaction,
         onTap = onTap,
         modifier = modifier
+    )
+}
+
+@Composable
+private fun HomePetPillRootBounds(
+    isPetPillOpenProvider: () -> Boolean,
+    petPillBounds: PetPillBounds
+) {
+    val isPetPillOpen by remember(isPetPillOpenProvider) {
+        derivedStateOf { isPetPillOpenProvider() }
+    }
+    if (!isPetPillOpen) return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { petPillBounds.root = it }
     )
 }
 
@@ -1470,13 +1484,16 @@ private fun FavoriteAppSlot(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            // FilterQuality.None prevents bilinear blur on small/pixel-art icons at 480x800
-            Image(
-                bitmap = app.imageBitmap,
-                contentDescription = app.name,
-                filterQuality = FilterQuality.None,
-                modifier = FavoriteSlotIconModifier
-            )
+            val icon = rememberAppIcon(app)
+            if (icon != null) {
+                // FilterQuality.None prevents bilinear blur on small/pixel-art icons at 480x800
+                Image(
+                    bitmap = icon,
+                    contentDescription = app.name,
+                    filterQuality = FilterQuality.None,
+                    modifier = FavoriteSlotIconModifier
+                )
+            }
         }
 
         Spacer(modifier = FavoriteSlotLabelSpacerModifier)
@@ -1599,7 +1616,6 @@ fun BottomDrawerHandle(
 
     Row(
         modifier = modifier
-            .graphicsLayer { clip = false }
             .then(
                 if (isFocused) {
                     Modifier

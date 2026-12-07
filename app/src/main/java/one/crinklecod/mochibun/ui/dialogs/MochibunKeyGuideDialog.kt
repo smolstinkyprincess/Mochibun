@@ -46,7 +46,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.KeyEventType
@@ -1205,7 +1204,6 @@ internal fun MochibunKeyGuideContent(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { clip = false }
                 .padding(vertical = 2.dp)
         ) {
             KeyGuideTab.entries.forEach { tabMode ->
@@ -1221,7 +1219,6 @@ internal fun MochibunKeyGuideContent(
                 val tabTextColor = if (isActiveTab) primaryInk else theme.textPrimary.copy(alpha = 0.78f)
                 Box(
                     modifier = Modifier
-                        .graphicsLayer { clip = false }
                         .softGlowFocus(
                             isSelected = isTabFocused,
                             cornerRadius = 14.dp,
@@ -1238,7 +1235,7 @@ internal fun MochibunKeyGuideContent(
                 ) {
                     Text(
                         text = tabMode.label,
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = if (isActiveTab) FontWeight.Bold else FontWeight.Medium,
                         color = tabTextColor,
                         maxLines = 1,
@@ -1262,12 +1259,10 @@ internal fun MochibunKeyGuideContent(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { clip = false }
         ) {
             Column(
                 modifier = Modifier
                     .width(216.dp)
-                    .graphicsLayer { clip = false }
                     .background(theme.unfocusedCardBgColor.copy(alpha = 0.94f), deckShape)
                     .border(1.4.dp, theme.cardBorder, deckShape)
                     .padding(horizontal = 6.dp, vertical = 5.dp),
@@ -1280,8 +1275,7 @@ internal fun MochibunKeyGuideContent(
                 // Row 1 — Android Soft-Key Bar
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { clip = false },
+                        .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     PixelKeycap(
@@ -1299,7 +1293,7 @@ internal fun MochibunKeyGuideContent(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             PixelMaskIcon(PIXEL_LSK, cols = 7, color = ink, pixelSize = 1.dp)
-                            Text("LSK", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+                            Text("LSK", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
                         }
                     }
                     PixelKeycap(
@@ -1317,7 +1311,7 @@ internal fun MochibunKeyGuideContent(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             PixelMaskIcon(PIXEL_HOME, cols = 7, color = ink, pixelSize = 1.dp)
-                            Text("HOME", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+                            Text("HOME", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
                         }
                     }
                     PixelKeycap(
@@ -1335,7 +1329,7 @@ internal fun MochibunKeyGuideContent(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             PixelMaskIcon(PIXEL_RSK, cols = 7, color = ink, pixelSize = 1.dp)
-                            Text("RSK", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+                            Text("RSK", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
                         }
                     }
                 }
@@ -1343,16 +1337,14 @@ internal fun MochibunKeyGuideContent(
                 // Row 2 — Function Keys Flanking the Circular D-Pad Ring
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { clip = false },
+                        .fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Left column: Contacts (top) & Messages (bottom)
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer { clip = false },
+                            .weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         PixelKeycap(
@@ -1370,7 +1362,7 @@ internal fun MochibunKeyGuideContent(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 PixelMaskIcon(PIXEL_CONTACTS, cols = 7, color = ink, pixelSize = 1.1.dp)
-                                Text("Cntcs", fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+                                Text("Cntcs", fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
                             }
                         }
                         Box(
@@ -1394,7 +1386,7 @@ internal fun MochibunKeyGuideContent(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 PixelMaskIcon(PIXEL_MESSAGES, cols = 7, color = ink, pixelSize = 1.1.dp)
-                                Text("Msgs", fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+                                Text("Msgs", fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
                             }
                         }
                     }
@@ -1414,8 +1406,7 @@ internal fun MochibunKeyGuideContent(
                     // Right column: Camera (top) & ★ Star (bottom)
                     Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer { clip = false },
+                            .weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         PixelKeycap(
@@ -1433,7 +1424,7 @@ internal fun MochibunKeyGuideContent(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 PixelMaskIcon(PIXEL_CAMERA, cols = 9, color = ink, pixelSize = 1.dp)
-                                Text("Cam", fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+                                Text("Cam", fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
                             }
                         }
                         Box(
@@ -1457,7 +1448,7 @@ internal fun MochibunKeyGuideContent(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 PixelMaskIcon(PIXEL_STAR, cols = 7, color = ink, pixelSize = 1.1.dp)
-                                Text("Star", fontSize = 7.5.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+                                Text("Star", fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
                             }
                         }
                     }
@@ -1472,8 +1463,7 @@ internal fun MochibunKeyGuideContent(
 
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { clip = false },
+                        .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     PixelKeycap(
@@ -1508,7 +1498,7 @@ internal fun MochibunKeyGuideContent(
                     ) { ink ->
                         Text(
                             text = "DEL",
-                            fontSize = 8.5.sp,
+                            fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
                             color = ink,
                             maxLines = 1
@@ -1602,7 +1592,6 @@ internal fun MochibunKeyGuideContent(
                 modifier = Modifier
                     .padding(top = 34.dp)
                     .offset(x = (-1).dp)
-                    .graphicsLayer { clip = false }
                     .softGlowFocus(
                         isSelected = sideSelected,
                         cornerRadius = 8.dp,
@@ -1624,7 +1613,7 @@ internal fun MochibunKeyGuideContent(
                 Text(
                     text = "SIDE\nKEY",
                     fontSize = 7.sp,
-                    lineHeight = 8.5.sp,
+                    lineHeight = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
                     textAlign = TextAlign.Center,
                     color = if (sideLit) primaryInk else theme.textPrimary
@@ -1654,7 +1643,6 @@ internal fun MochibunKeyGuideContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { clip = false }
                 .background(theme.surface, calloutShape)
                 .border(1.2.dp, theme.cardBorder, calloutShape)
                 .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1667,7 +1655,7 @@ internal fun MochibunKeyGuideContent(
             ) {
                 Text(
                     text = selectedKey.displayName,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = ActiveTheme.accentDeep,
                     maxLines = 1,
@@ -1704,7 +1692,7 @@ internal fun MochibunKeyGuideContent(
                 ) {
                     Text(
                         text = badgeText,
-                        fontSize = 8.5.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = badgeInkColor,
                         maxLines = 1
@@ -1750,7 +1738,6 @@ internal fun MochibunKeyGuideContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { clip = false }
                             .padding(top = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -1866,7 +1853,6 @@ private fun RemapCalloutButton(
     Box(
         modifier = modifier
             .height(22.dp)
-            .graphicsLayer { clip = false }
             .softGlowFocus(
                 isSelected = isFocused,
                 cornerRadius = 9.dp,
@@ -1882,7 +1868,7 @@ private fun RemapCalloutButton(
     ) {
         Text(
             text = label,
-            fontSize = 8.5.sp,
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             color = textColor,
             maxLines = 1,
@@ -2033,7 +2019,7 @@ private fun SystemActionPickerDialog(
                             )
                             Text(
                                 text = action.displayName(),
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isFocused) ActiveTheme.accentDeep else ActiveTheme.textPrimary,
                                 maxLines = 1,
@@ -2092,8 +2078,7 @@ private fun T9KeypadRow(
 ) {
     Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer { clip = false },
+            .fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         listOf(left, center, right).forEach { (key, labels) ->
@@ -2169,7 +2154,6 @@ private fun PixelKeycap(
     Box(
         modifier = modifier
             .height(height)
-            .graphicsLayer { clip = false }
             .softGlowFocus(
                 isSelected = isSelected,
                 cornerRadius = 6.dp,
@@ -2247,15 +2231,13 @@ private fun CircularDpadPad(
 
     Box(
         modifier = Modifier
-            .size(58.dp)
-            .graphicsLayer { clip = false },
+            .size(58.dp),
         contentAlignment = Alignment.Center
     ) {
         // Outer D-pad ring
         Box(
             modifier = Modifier
                 .size(58.dp)
-                .graphicsLayer { clip = false }
                 .softGlowFocus(
                     isSelected = isRingSelected,
                     cornerRadius = 29.dp,
@@ -2321,7 +2303,6 @@ private fun CircularDpadPad(
         Box(
             modifier = Modifier
                 .size(25.dp)
-                .graphicsLayer { clip = false }
                 .softGlowFocus(
                     isSelected = isOkSelected,
                     cornerRadius = 13.dp,
@@ -2399,7 +2380,7 @@ private fun CalloutActionRow(
         ) {
             Text(
                 text = badge,
-                fontSize = 8.5.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 color = badgeInk,
                 maxLines = 1
@@ -2408,7 +2389,7 @@ private fun CalloutActionRow(
         Text(
             text = description,
             fontSize = 10.sp,
-            lineHeight = 12.5.sp,
+            lineHeight = 13.sp,
             color = textColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

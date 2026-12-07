@@ -384,7 +384,7 @@ fun SystemMonitorCard(
             }
             Text(
                 text = statusFooter,
-                fontSize = 10.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 color = palette.deepAccent.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
@@ -397,7 +397,7 @@ fun SystemMonitorCard(
         // Tiny mood badge in the top corner, reacting to RAM pressure
         Text(
             text = ramMood(stats.ramPercent).kaomoji,
-            fontSize = 9.5.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             color = palette.deepAccent,
             maxLines = 1,
@@ -482,7 +482,7 @@ private fun MetricRow(
                 )
                 Text(
                     text = overallReadout,
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = textColor.copy(alpha = 0.82f),
                     maxLines = 1,
@@ -503,7 +503,7 @@ private fun MetricRow(
             ) {
                 Text(
                     text = rightPillText,
-                    fontSize = 9.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = deepColor,
                     maxLines = 1,

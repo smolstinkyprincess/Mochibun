@@ -165,14 +165,17 @@ fun rememberSteppedTickerText(
 ): String {
     if (!enabled || text.length <= visibleCharCount) return text
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     val padded = remember(text) { "$text   ★   " }
     var offset by remember(text) { mutableIntStateOf(0) }
 
-    LaunchedEffect(padded, enabled) {
+    LaunchedEffect(padded, enabled, lifecycleOwner) {
         if (!enabled) return@LaunchedEffect
-        while (true) {
-            delay(320L) // 3 Hz tick
-            offset = (offset + 1) % padded.length
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(320L) // 3 Hz tick
+                offset = (offset + 1) % padded.length
+            }
         }
     }
 

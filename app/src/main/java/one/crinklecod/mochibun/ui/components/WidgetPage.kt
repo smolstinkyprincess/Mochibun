@@ -74,7 +74,9 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.prefs.QuickMemoDisplayMode
 import one.crinklecod.mochibun.data.repository.CustomSticker
 import one.crinklecod.mochibun.data.repository.CustomStickerRepository
+import one.crinklecod.mochibun.data.repository.MochibunMediaState
 import one.crinklecod.mochibun.data.repository.WidgetRepository
+import one.crinklecod.mochibun.data.repository.WidgetSlot
 import one.crinklecod.mochibun.data.repository.currentCardBorderState
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.data.repository.MediaSessionTracker
@@ -89,6 +91,7 @@ import one.crinklecod.mochibun.ui.dialogs.isBackDismissKey
 import one.crinklecod.mochibun.ui.dialogs.isCenterActivateKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -142,6 +145,26 @@ private enum class ArrangeAction(val label: String) {
 }
 
 /**
+ * Isolated focus & draft state holder for [WidgetPage]. Keeping these mutable states off the
+ * root composition body lets D-pad steps, Now Playing control shifts, and Arrange Move/Resize
+ * nudges recompose only the affected card/pill/HUD instead of the whole Widgets page.
+ */
+@Stable
+private class WidgetPageFocusState(
+    initialSection: WidgetFocusSection,
+    initialKey: String?
+) {
+    var focusSection by mutableStateOf(initialSection)
+    var focusedKey by mutableStateOf(initialKey)
+    var nowPlayingCol by mutableIntStateOf(1) // 0 = Prev, 1 = Play/Pause, 2 = Next
+    var quickSettingsIndex by mutableIntStateOf(0) // 0 Wi-Fi, 1 BT, 2 Torch, 3 Sound
+    var dpadScrollTick by mutableIntStateOf(0)
+    var arrangeBarIndex by mutableIntStateOf(0)
+    var draft by mutableStateOf<WidgetPlacement?>(null)
+    var presetIndex by mutableIntStateOf(0)
+}
+
+/**
  * Widgets page (Page 0): a freeform canvas of native cards (Now Playing, System Monitor,
  * Photo Frame) and hosted Android AppWidgets, each placed on a 16dp grid by [WidgetPlacement].
  *
@@ -166,6 +189,12 @@ fun WidgetPage(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+
+    // Lazily warm widget placements & custom stickers off the main thread when Page 0 mounts
+    LaunchedEffect(Unit) {
+        WidgetRepository.ensureLoadedAsync(context)
+        CustomStickerRepository.ensureInitialized(context)
+    }
 
     val isSystemMonitorEnabled by PreferencesManager.isSystemMonitorEnabled.collectAsState()
     val isPhotoFrameEnabled by PreferencesManager.isPhotoFrameEnabled.collectAsState()
@@ -315,20 +344,17 @@ fun WidgetPage(
     // Quick Settings drawer under the header pill, collapsed by default
     var isQuickSettingsExpanded by rememberSaveable { mutableStateOf(false) }
 
-    var focusSection by remember {
-        mutableStateOf(
-            when {
+    val focus = remember {
+        WidgetPageFocusState(
+            initialSection = when {
                 isQuickSettingsVisible -> WidgetFocusSection.HEADER
                 topCanvasKey() != null -> WidgetFocusSection.CANVAS
                 else -> WidgetFocusSection.ADD_WIDGET
-            }
+            },
+            initialKey = topCanvasKey()
         )
     }
-    var focusedKey by remember { mutableStateOf(topCanvasKey()) }
-    var nowPlayingCol by remember { mutableIntStateOf(1) } // 0 = Prev, 1 = Play/Pause, 2 = Next
-    var quickSettingsIndex by remember { mutableIntStateOf(0) } // 0 Wi-Fi, 1 BT, 2 Torch, 3 Sound
     var quickSettingsRefresh by remember { mutableIntStateOf(0) }
-    var dpadScrollTick by remember { mutableIntStateOf(0) }
     var sawCenterDown by remember { mutableStateOf(false) }
     var centerDownAt by remember { mutableLongStateOf(0L) }
     var centerLongPressFired by remember { mutableStateOf(false) }
@@ -348,31 +374,21 @@ fun WidgetPage(
     val anyWidgetDialogOpen = optionsKey != null || showWidgetPicker ||
         showPhotoFrameDialog || showPhotoLabelDialog || showStickyEditor || showStickerPicker
 
-    // Arrange mode: [draft] is the live Move/Resize placement, saved when the tool closes, so
+    // Arrange mode: [focus.draft] is the live Move/Resize placement, saved when the tool closes, so
     // a held D-pad key doesn't write preferences on every repeat
     var arrangeKey by remember { mutableStateOf<String?>(null) }
     var arrangeTool by remember { mutableStateOf(ArrangeTool.BAR) }
-    var arrangeBarIndex by remember { mutableIntStateOf(0) }
-    var draft by remember { mutableStateOf<WidgetPlacement?>(null) }
     var presetsOpen by remember { mutableStateOf(false) }
-    // Presets bar: row 1 = built-in presets + ✕ (0 until PRESET_ROW1), row 2 = My Layout slots
-    // as [apply 1][save 1][apply 2][save 2] (PRESET_ROW1 onward)
-    var presetIndex by remember { mutableIntStateOf(0) }
     val isEditing = arrangeKey != null || presetsOpen
 
     val currentOnArrangeModeChanged by rememberUpdatedState(onArrangeModeChanged)
     LaunchedEffect(isEditing) { currentOnArrangeModeChanged(isEditing) }
     DisposableEffect(Unit) { onDispose { currentOnArrangeModeChanged(false) } }
 
-    fun placementOf(key: String?): WidgetPlacement? {
-        if (key == null) return null
-        return if (key == arrangeKey) draft ?: placed[key] else placed[key]
-    }
-
     fun focusCanvas(key: String) {
-        focusSection = WidgetFocusSection.CANVAS
-        focusedKey = key
-        if (key == WidgetCanvasLayout.KEY_NOW_PLAYING) nowPlayingCol = 1
+        focus.focusSection = WidgetFocusSection.CANVAS
+        focus.focusedKey = key
+        if (key == WidgetCanvasLayout.KEY_NOW_PLAYING) focus.nowPlayingCol = 1
     }
 
     fun spatialNeighbour(from: String, direction: NavDirection): String? {
@@ -387,31 +403,31 @@ fun WidgetPage(
     fun focusAboveCanvas() {
         when {
             isQuickSettingsVisible && isQuickSettingsExpanded -> {
-                focusSection = WidgetFocusSection.QUICK_SETTINGS
-                quickSettingsIndex = quickSettingsIndex.coerceIn(0, 3)
+                focus.focusSection = WidgetFocusSection.QUICK_SETTINGS
+                focus.quickSettingsIndex = focus.quickSettingsIndex.coerceIn(0, 3)
             }
-            isQuickSettingsVisible -> focusSection = WidgetFocusSection.HEADER
+            isQuickSettingsVisible -> focus.focusSection = WidgetFocusSection.HEADER
             else -> HapticManager.performBoundaryHaptic(context) // Header is decorative without QS
         }
     }
 
     fun focusBelowHeader() {
         if (isQuickSettingsVisible && isQuickSettingsExpanded) {
-            focusSection = WidgetFocusSection.QUICK_SETTINGS
-            quickSettingsIndex = 0
+            focus.focusSection = WidgetFocusSection.QUICK_SETTINGS
+            focus.quickSettingsIndex = 0
         } else {
-            topCanvasKey()?.let { focusCanvas(it) } ?: run { focusSection = WidgetFocusSection.ADD_WIDGET }
+            topCanvasKey()?.let { focusCanvas(it) } ?: run { focus.focusSection = WidgetFocusSection.ADD_WIDGET }
         }
     }
 
     fun resetFocus() {
         if (isQuickSettingsVisible) {
-            focusSection = WidgetFocusSection.HEADER
-            focusedKey = topCanvasKey()
+            focus.focusSection = WidgetFocusSection.HEADER
+            focus.focusedKey = topCanvasKey()
         } else {
-            topCanvasKey()?.let { focusCanvas(it) } ?: run { focusSection = WidgetFocusSection.ADD_WIDGET }
+            topCanvasKey()?.let { focusCanvas(it) } ?: run { focus.focusSection = WidgetFocusSection.ADD_WIDGET }
         }
-        nowPlayingCol = 1
+        focus.nowPlayingCol = 1
     }
 
     fun endWidgetInteraction() {
@@ -421,7 +437,7 @@ fun WidgetPage(
 
     fun focusWidget(appWidgetId: Int) {
         focusCanvas(WidgetCanvasLayout.appWidgetKey(appWidgetId))
-        dpadScrollTick++
+        focus.dpadScrollTick++
     }
 
     // ── Arrange mode ───────────────────────────────────────────────────
@@ -430,8 +446,8 @@ fun WidgetPage(
     /** Saves the Move/Resize draft. A native card's slot grows to cover what it really drew. */
     fun commitDraft() {
         val key = arrangeKey ?: return
-        var p = draft ?: return
-        draft = null
+        var p = focus.draft ?: return
+        focus.draft = null
         if (WidgetCanvasLayout.appWidgetIdOf(key) == null) {
             val drawnRows = nativeHeightsPx[key]?.let { WidgetCanvasLayout.rowsFor(it, stepPx) } ?: 0
             if (drawnRows > p.gridH) p = WidgetCanvasLayout.clamp(p.copy(gridH = drawnRows), cols)
@@ -446,11 +462,11 @@ fun WidgetPage(
         focusCanvas(key)
         arrangeKey = key
         arrangeTool = ArrangeTool.BAR
-        arrangeBarIndex = 0
-        draft = null
+        focus.arrangeBarIndex = 0
+        focus.draft = null
         sawCenterDown = false
         SoundEffectManager.play(context, SoundEffect.SELECT)
-        dpadScrollTick++
+        focus.dpadScrollTick++
     }
 
     fun exitArrange() {
@@ -562,7 +578,7 @@ fun WidgetPage(
             commitDraft()
             arrangeKey = newKey
         }
-        if (focusedKey == key) focusedKey = newKey
+        if (focus.focusedKey == key) focus.focusedKey = newKey
         if (optionsKey == key) optionsKey = newKey
         WidgetRepository.setPlacements(context, updated)
         SoundEffectManager.play(context, SoundEffect.SELECT)
@@ -801,14 +817,14 @@ fun WidgetPage(
         presetsOpen = false
         isQuickSettingsExpanded = false
         resetFocus()
-        quickSettingsIndex = 0
+        focus.quickSettingsIndex = 0
         sawCenterDown = false
         onNavigateHome()
     }
 
     val openWidgetPicker: () -> Unit = {
         endWidgetInteraction()
-        focusSection = WidgetFocusSection.ADD_WIDGET
+        focus.focusSection = WidgetFocusSection.ADD_WIDGET
         showWidgetPicker = true
     }
 
@@ -819,7 +835,7 @@ fun WidgetPage(
             if (pending in canvasKeys) {
                 pendingFocusKey = null
                 focusCanvas(pending)
-                dpadScrollTick++
+                focus.dpadScrollTick++
             }
         }
         if (WidgetCanvasLayout.KEY_STICKY_NOTE !in canvasKeys) showStickyEditor = false
@@ -827,11 +843,11 @@ fun WidgetPage(
         if (arranging != null && arranging !in canvasKeys) {
             exitArrange()
         }
-        if (focusedKey !in canvasKeys) {
+        if (focus.focusedKey !in canvasKeys) {
             val fallback = topCanvasKey()
-            focusedKey = fallback
-            if (focusSection == WidgetFocusSection.CANVAS) {
-                if (fallback != null) focusCanvas(fallback) else focusSection = WidgetFocusSection.ADD_WIDGET
+            focus.focusedKey = fallback
+            if (focus.focusSection == WidgetFocusSection.CANVAS) {
+                if (fallback != null) focusCanvas(fallback) else focus.focusSection = WidgetFocusSection.ADD_WIDGET
             }
         }
         if (!isPhotoFrameEnabled) {
@@ -849,43 +865,53 @@ fun WidgetPage(
     val addPillTopPx = remember { mutableIntStateOf(0) }
     val addPillHeightPx = remember { mutableIntStateOf(0) }
 
-    // Keep the D-pad target fully visible between the top clouds and the bottom pill(s)
-    LaunchedEffect(dpadScrollTick) {
-        if (dpadScrollTick == 0) return@LaunchedEffect
-        val top: Int
-        val bottom: Int
-        when (focusSection) {
-            WidgetFocusSection.HEADER,
-            WidgetFocusSection.QUICK_SETTINGS -> {
-                scrollState.animateScrollTo(0)
-                return@LaunchedEffect
+    // Keep the D-pad target fully visible between the top clouds and the bottom pill(s).
+    // Observed via snapshotFlow so every D-pad tick never recomposes WidgetPage root.
+    val currentPlaced by rememberUpdatedState(placed)
+    val currentArrangeKey by rememberUpdatedState(arrangeKey)
+    val currentIsEditing by rememberUpdatedState(isEditing)
+    LaunchedEffect(focus) {
+        snapshotFlow { focus.dpadScrollTick }.collectLatest { tick ->
+            if (tick == 0) return@collectLatest
+            val top: Int
+            val bottom: Int
+            when (focus.focusSection) {
+                WidgetFocusSection.HEADER,
+                WidgetFocusSection.QUICK_SETTINGS -> {
+                    scrollState.animateScrollTo(0)
+                    return@collectLatest
+                }
+                WidgetFocusSection.CANVAS -> {
+                    val key = focus.focusedKey
+                    val p = if (key != null && key == currentArrangeKey) {
+                        focus.draft ?: currentPlaced[key]
+                    } else {
+                        key?.let { currentPlaced[it] }
+                    } ?: return@collectLatest
+                    top = canvasTopPx.intValue + p.gridY * stepPx
+                    bottom = top + max(p.gridH * stepPx, nativeHeightsPx[key] ?: 0)
+                }
+                WidgetFocusSection.ADD_WIDGET,
+                WidgetFocusSection.PRESETS -> {
+                    top = addPillTopPx.intValue
+                    bottom = top + addPillHeightPx.intValue
+                }
+                WidgetFocusSection.HOME_PILL -> return@collectLatest // Fixed overlay
             }
-            WidgetFocusSection.CANVAS -> {
-                val key = focusedKey
-                val p = placementOf(key) ?: return@LaunchedEffect
-                top = canvasTopPx.intValue + p.gridY * stepPx
-                bottom = top + max(p.gridH * stepPx, nativeHeightsPx[key] ?: 0)
+            val topInset = with(density) { SCROLL_TOP_INSET.roundToPx() }
+            val bottomInset = with(density) { (if (currentIsEditing) EDIT_BOTTOM_INSET else SCROLL_BOTTOM_INSET).roundToPx() }
+            val current = scrollState.value
+            var target = current
+            if (bottom + bottomInset > current + scrollState.viewportSize) {
+                target = bottom + bottomInset - scrollState.viewportSize
             }
-            WidgetFocusSection.ADD_WIDGET,
-            WidgetFocusSection.PRESETS -> {
-                top = addPillTopPx.intValue
-                bottom = top + addPillHeightPx.intValue
-            }
-            WidgetFocusSection.HOME_PILL -> return@LaunchedEffect // Fixed overlay
+            // A card taller than the screen shows its top
+            if (top - topInset < target) target = top - topInset
+            target = target.coerceIn(0, scrollState.maxValue)
+            if (target == current) return@collectLatest
+            // Held-key nudges jump instead of queueing a scroll animation per repeat
+            if (currentArrangeKey != null) scrollState.scrollTo(target) else scrollState.animateScrollTo(target)
         }
-        val topInset = with(density) { SCROLL_TOP_INSET.roundToPx() }
-        val bottomInset = with(density) { (if (isEditing) EDIT_BOTTOM_INSET else SCROLL_BOTTOM_INSET).roundToPx() }
-        val current = scrollState.value
-        var target = current
-        if (bottom + bottomInset > current + scrollState.viewportSize) {
-            target = bottom + bottomInset - scrollState.viewportSize
-        }
-        // A card taller than the screen shows its top
-        if (top - topInset < target) target = top - topInset
-        target = target.coerceIn(0, scrollState.maxValue)
-        if (target == current) return@LaunchedEffect
-        // Held-key nudges jump instead of queueing a scroll animation per repeat
-        if (arrangeKey != null) scrollState.scrollTo(target) else scrollState.animateScrollTo(target)
     }
 
     // Re-take key focus when the page becomes active and after a widget dialog closes
@@ -912,7 +938,7 @@ fun WidgetPage(
             showStickerPicker = false
             isQuickSettingsExpanded = false
             resetFocus()
-            quickSettingsIndex = 0
+            focus.quickSettingsIndex = 0
             sawCenterDown = false
         }
     }
@@ -920,7 +946,7 @@ fun WidgetPage(
     /** OK on a canvas card. */
     fun activateCard(key: String) {
         when (key) {
-            WidgetCanvasLayout.KEY_NOW_PLAYING -> when (nowPlayingCol) {
+            WidgetCanvasLayout.KEY_NOW_PLAYING -> when (focus.nowPlayingCol) {
                 0 -> MediaSessionTracker.skipToPrevious()
                 1 -> MediaSessionTracker.togglePlayPause()
                 2 -> MediaSessionTracker.skipToNext()
@@ -950,7 +976,7 @@ fun WidgetPage(
                     return
                 }
                 arrangeTool = if (action == ArrangeAction.MOVE) ArrangeTool.MOVE else ArrangeTool.RESIZE
-                draft = placed[key]
+                focus.draft = placed[key]
                 SoundEffectManager.play(context, SoundEffect.SELECT)
             }
             ArrangeAction.LAYER -> {
@@ -991,7 +1017,7 @@ fun WidgetPage(
                 // Only a fresh press counts: the release of the hold that opened Arrange is ignored
                 sawCenterDown = false
                 if (arrangeTool == ArrangeTool.BAR) {
-                    actions.getOrNull(arrangeBarIndex)?.let { runArrangeAction(it) }
+                    actions.getOrNull(focus.arrangeBarIndex)?.let { runArrangeAction(it) }
                 } else {
                     finishArrangeTool()
                     SoundEffectManager.play(context, SoundEffect.SELECT)
@@ -1020,16 +1046,16 @@ fun WidgetPage(
                     NavDirection.RIGHT -> 1
                     else -> return true
                 }
-                val next = arrangeBarIndex + delta
+                val next = focus.arrangeBarIndex + delta
                 if (next in actions.indices) {
-                    arrangeBarIndex = next
+                    focus.arrangeBarIndex = next
                     SoundEffectManager.play(context, SoundEffect.NAV)
                 } else {
                     HapticManager.performBoundaryHaptic(context)
                 }
             }
             ArrangeTool.MOVE, ArrangeTool.RESIZE -> {
-                val current = draft ?: placed[key] ?: return true
+                val current = focus.draft ?: placed[key] ?: return true
                 val (dx, dy) = when (direction) {
                     NavDirection.UP -> 0 to -1
                     NavDirection.DOWN -> 0 to 1
@@ -1051,9 +1077,9 @@ fun WidgetPage(
                 if (next == null) {
                     HapticManager.performBoundaryHaptic(context)
                 } else {
-                    draft = next
+                    focus.draft = next
                     SoundEffectManager.play(context, SoundEffect.CLICK)
-                    dpadScrollTick++
+                    focus.dpadScrollTick++
                 }
             }
             ArrangeTool.LAYER -> {
@@ -1098,24 +1124,24 @@ fun WidgetPage(
                 sawCenterDown = true
             } else if (type == KeyEventType.KeyUp && sawCenterDown) {
                 sawCenterDown = false
-                runPresetPill(presetIndex)
+                runPresetPill(focus.presetIndex)
             }
             return true
         }
         if (type != KeyEventType.KeyDown) return true
-        val inRow2 = presetIndex >= PRESET_ROW1
+        val inRow2 = focus.presetIndex >= PRESET_ROW1
         val rowStart = if (inRow2) PRESET_ROW1 else 0
         val rowSize = if (inRow2) PRESET_ROW2 else PRESET_ROW1
-        val col = presetIndex - rowStart
+        val col = focus.presetIndex - rowStart
         val next = when (native.keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (col > 0) presetIndex - 1 else null
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (col < rowSize - 1) presetIndex + 1 else null
+            KeyEvent.KEYCODE_DPAD_LEFT -> if (col > 0) focus.presetIndex - 1 else null
+            KeyEvent.KEYCODE_DPAD_RIGHT -> if (col < rowSize - 1) focus.presetIndex + 1 else null
             KeyEvent.KEYCODE_DPAD_UP -> if (inRow2) col.coerceAtMost(PRESET_ROW1 - 1) else null
             KeyEvent.KEYCODE_DPAD_DOWN -> if (!inRow2) PRESET_ROW1 + col.coerceAtMost(PRESET_ROW2 - 1) else null
             else -> return true
         }
         if (next != null) {
-            presetIndex = next
+            focus.presetIndex = next
             SoundEffectManager.play(context, SoundEffect.NAV)
         } else {
             HapticManager.performBoundaryHaptic(context)
@@ -1131,7 +1157,7 @@ fun WidgetPage(
         }
         endWidgetInteraction()
         presetsOpen = true
-        presetIndex = 0
+        focus.presetIndex = 0
         SoundEffectManager.play(context, SoundEffect.SELECT)
     }
 
@@ -1173,8 +1199,8 @@ fun WidgetPage(
                             endWidgetInteraction()
                         } else if (isQuickSettingsExpanded) {
                             isQuickSettingsExpanded = false
-                            focusSection = WidgetFocusSection.HEADER
-                            dpadScrollTick++
+                            focus.focusSection = WidgetFocusSection.HEADER
+                            focus.dpadScrollTick++
                         } else {
                             navigateHomeAndReset()
                         }
@@ -1190,9 +1216,9 @@ fun WidgetPage(
                     } else if (event.type == KeyEventType.KeyDown) {
                         // Held OK on a card: Arrange mode
                         val heldMs = native.eventTime - centerDownAt
-                        val key = focusedKey
+                        val key = focus.focusedKey
                         if (sawCenterDown && !centerLongPressFired &&
-                            focusSection == WidgetFocusSection.CANVAS && key != null &&
+                            focus.focusSection == WidgetFocusSection.CANVAS && key != null &&
                             heldMs >= WIDGET_LONG_PRESS_MS
                         ) {
                             centerLongPressFired = true
@@ -1200,16 +1226,16 @@ fun WidgetPage(
                         }
                     } else if (event.type == KeyEventType.KeyUp && sawCenterDown) {
                         sawCenterDown = false
-                        when (focusSection) {
+                        when (focus.focusSection) {
                             WidgetFocusSection.HEADER -> {
                                 if (isQuickSettingsVisible) isQuickSettingsExpanded = !isQuickSettingsExpanded
                             }
                             WidgetFocusSection.PRESETS -> openPresets()
                             WidgetFocusSection.QUICK_SETTINGS -> {
-                                performQuickSettingsAction(context, quickSettingsIndex)
+                                performQuickSettingsAction(context, focus.quickSettingsIndex)
                                 quickSettingsRefresh++
                             }
-                            WidgetFocusSection.CANVAS -> focusedKey?.let { activateCard(it) }
+                            WidgetFocusSection.CANVAS -> focus.focusedKey?.let { activateCard(it) }
                             WidgetFocusSection.ADD_WIDGET -> openWidgetPicker()
                             WidgetFocusSection.HOME_PILL -> navigateHomeAndReset()
                         }
@@ -1220,8 +1246,8 @@ fun WidgetPage(
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
                 if (native.keyCode == KeyEvent.KEYCODE_STAR) {
-                    val key = focusedKey
-                    if (native.repeatCount == 0 && focusSection == WidgetFocusSection.CANVAS && key != null) {
+                    val key = focus.focusedKey
+                    if (native.repeatCount == 0 && focus.focusSection == WidgetFocusSection.CANVAS && key != null) {
                         enterArrange(key)
                     }
                     return@onPreviewKeyEvent true
@@ -1251,18 +1277,18 @@ fun WidgetPage(
                     }
                 }
 
-                val prevSection = focusSection
-                val prevKey = focusedKey
-                val onCanvas = focusSection == WidgetFocusSection.CANVAS
-                val canvasKey = focusedKey
+                val prevSection = focus.focusSection
+                val prevKey = focus.focusedKey
+                val onCanvas = focus.focusSection == WidgetFocusSection.CANVAS
+                val canvasKey = focus.focusedKey
                 val handled = when (native.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        when (focusSection) {
+                        when (focus.focusSection) {
                             WidgetFocusSection.HEADER -> HapticManager.performBoundaryHaptic(context)
                             WidgetFocusSection.QUICK_SETTINGS -> {
-                                val move = QuickSettingsNav.up(quickSettingsIndex)
-                                if (move is QuickSettingsNav.Move.To) quickSettingsIndex = move.index
-                                else focusSection = WidgetFocusSection.HEADER
+                                val move = QuickSettingsNav.up(focus.quickSettingsIndex)
+                                if (move is QuickSettingsNav.Move.To) focus.quickSettingsIndex = move.index
+                                else focus.focusSection = WidgetFocusSection.HEADER
                             }
                             WidgetFocusSection.CANVAS -> {
                                 val next = canvasKey?.let { spatialNeighbour(it, NavDirection.UP) }
@@ -1272,26 +1298,26 @@ fun WidgetPage(
                             WidgetFocusSection.PRESETS -> {
                                 bottomCanvasKey()?.let { focusCanvas(it) } ?: focusAboveCanvas()
                             }
-                            WidgetFocusSection.HOME_PILL -> focusSection = WidgetFocusSection.ADD_WIDGET
+                            WidgetFocusSection.HOME_PILL -> focus.focusSection = WidgetFocusSection.ADD_WIDGET
                         }
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        when (focusSection) {
+                        when (focus.focusSection) {
                             WidgetFocusSection.HEADER -> focusBelowHeader()
                             WidgetFocusSection.QUICK_SETTINGS -> {
-                                when (val move = QuickSettingsNav.down(quickSettingsIndex)) {
-                                    is QuickSettingsNav.Move.To -> quickSettingsIndex = move.index
+                                when (val move = QuickSettingsNav.down(focus.quickSettingsIndex)) {
+                                    is QuickSettingsNav.Move.To -> focus.quickSettingsIndex = move.index
                                     else -> topCanvasKey()?.let { focusCanvas(it) }
-                                        ?: run { focusSection = WidgetFocusSection.ADD_WIDGET }
+                                        ?: run { focus.focusSection = WidgetFocusSection.ADD_WIDGET }
                                 }
                             }
                             WidgetFocusSection.CANVAS -> {
                                 val next = canvasKey?.let { spatialNeighbour(it, NavDirection.DOWN) }
-                                if (next != null) focusCanvas(next) else focusSection = WidgetFocusSection.ADD_WIDGET
+                                if (next != null) focusCanvas(next) else focus.focusSection = WidgetFocusSection.ADD_WIDGET
                             }
                             WidgetFocusSection.ADD_WIDGET,
-                            WidgetFocusSection.PRESETS -> focusSection = WidgetFocusSection.HOME_PILL
+                            WidgetFocusSection.PRESETS -> focus.focusSection = WidgetFocusSection.HOME_PILL
                             WidgetFocusSection.HOME_PILL -> {
                                 // Already at bottom
                             }
@@ -1299,21 +1325,21 @@ fun WidgetPage(
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        when (focusSection) {
+                        when (focus.focusSection) {
                             WidgetFocusSection.QUICK_SETTINGS -> {
-                                val move = QuickSettingsNav.left(quickSettingsIndex)
-                                if (move is QuickSettingsNav.Move.To) quickSettingsIndex = move.index
+                                val move = QuickSettingsNav.left(focus.quickSettingsIndex)
+                                if (move is QuickSettingsNav.Move.To) focus.quickSettingsIndex = move.index
                                 else HapticManager.performBoundaryHaptic(context)
                             }
                             WidgetFocusSection.CANVAS -> {
-                                if (canvasKey == WidgetCanvasLayout.KEY_NOW_PLAYING && nowPlayingCol > 0) {
-                                    nowPlayingCol--
+                                if (canvasKey == WidgetCanvasLayout.KEY_NOW_PLAYING && focus.nowPlayingCol > 0) {
+                                    focus.nowPlayingCol--
                                 } else {
                                     val next = canvasKey?.let { spatialNeighbour(it, NavDirection.LEFT) }
                                     if (next != null) focusCanvas(next) else HapticManager.performBoundaryHaptic(context)
                                 }
                             }
-                            WidgetFocusSection.PRESETS -> focusSection = WidgetFocusSection.ADD_WIDGET
+                            WidgetFocusSection.PRESETS -> focus.focusSection = WidgetFocusSection.ADD_WIDGET
                             WidgetFocusSection.HEADER,
                             WidgetFocusSection.ADD_WIDGET -> HapticManager.performBoundaryHaptic(context)
                             else -> {}
@@ -1321,16 +1347,16 @@ fun WidgetPage(
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        when (focusSection) {
+                        when (focus.focusSection) {
                             WidgetFocusSection.QUICK_SETTINGS -> {
-                                val move = QuickSettingsNav.right(quickSettingsIndex)
-                                if (move is QuickSettingsNav.Move.To) quickSettingsIndex = move.index
+                                val move = QuickSettingsNav.right(focus.quickSettingsIndex)
+                                if (move is QuickSettingsNav.Move.To) focus.quickSettingsIndex = move.index
                                 else navigateHomeAndReset()
                             }
-                            WidgetFocusSection.ADD_WIDGET -> focusSection = WidgetFocusSection.PRESETS
+                            WidgetFocusSection.ADD_WIDGET -> focus.focusSection = WidgetFocusSection.PRESETS
                             WidgetFocusSection.CANVAS -> {
-                                if (canvasKey == WidgetCanvasLayout.KEY_NOW_PLAYING && nowPlayingCol < 2) {
-                                    nowPlayingCol++
+                                if (canvasKey == WidgetCanvasLayout.KEY_NOW_PLAYING && focus.nowPlayingCol < 2) {
+                                    focus.nowPlayingCol++
                                 } else {
                                     // A card to the right first; past the right edge it's Home, as before
                                     val next = canvasKey?.let { spatialNeighbour(it, NavDirection.RIGHT) }
@@ -1343,8 +1369,8 @@ fun WidgetPage(
                     }
                     else -> false
                 }
-                if (focusSection != prevSection || (onCanvas && focusedKey != prevKey)) {
-                    dpadScrollTick++
+                if (focus.focusSection != prevSection || (onCanvas && focus.focusedKey != prevKey)) {
+                    focus.dpadScrollTick++
                 }
                 handled
             }
@@ -1366,12 +1392,13 @@ fun WidgetPage(
         ) {
             Spacer(modifier = Modifier.height(SCROLL_TOP_INSET))
 
-            WidgetHeader(
+            WidgetHeaderSlot(
+                focus = focus,
+                isEditing = isEditing,
                 isQuickSettingsVisible = isQuickSettingsVisible,
                 isQuickSettingsExpanded = isQuickSettingsExpanded,
-                isHeaderFocused = focusSection == WidgetFocusSection.HEADER && !isEditing,
                 onHeaderClick = {
-                    focusSection = WidgetFocusSection.HEADER
+                    focus.focusSection = WidgetFocusSection.HEADER
                     isQuickSettingsExpanded = !isQuickSettingsExpanded
                 },
                 modifier = Modifier
@@ -1392,253 +1419,71 @@ fun WidgetPage(
                             .padding(horizontal = 14.dp)
                             .padding(bottom = 14.dp)
                             .curtainUnfurl(visible = isQuickSettingsExpanded)
-                            .graphicsLayer { clip = false }
                     ) {
-                        QuickSettingsCard(
-                            // Polling only runs while the drawer is open
+                        WidgetQuickSettingsSlot(
+                            focus = focus,
                             isActivePage = isActivePage && isQuickSettingsExpanded,
-                            focusedIndex = if (focusSection == WidgetFocusSection.QUICK_SETTINGS) quickSettingsIndex else -1,
+                            refreshKey = quickSettingsRefresh,
                             onPillClick = { index ->
-                                focusSection = WidgetFocusSection.QUICK_SETTINGS
-                                quickSettingsIndex = index
+                                focus.focusSection = WidgetFocusSection.QUICK_SETTINGS
+                                focus.quickSettingsIndex = index
                                 performQuickSettingsAction(context, index)
                                 quickSettingsRefresh++
                             },
-                            refreshKey = quickSettingsRefresh,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
             }
 
-            // 3. Freeform canvas. Each card is offset into its grid slot; zIndex decides overlap.
-            val canvasBottomPx = canvasKeys.maxOfOrNull { key ->
-                val p = placementOf(key) ?: return@maxOfOrNull 0
-                p.gridY * stepPx + max(p.gridH * stepPx, nativeHeightsPx[key] ?: 0)
-            } ?: 0
-            Box(
-                modifier = Modifier
-                    .width(with(density) { canvasWidthPx.toDp() })
-                    .height(with(density) { canvasBottomPx.toDp() })
-                    .onPlaced { canvasTopPx.intValue = it.positionInParent().y.roundToInt() }
-                    .graphicsLayer { clip = false }
-            ) {
-                canvasKeys.forEach { cardKey ->
-                    val livePlacement = placementOf(cardKey) ?: return@forEach
-                    val appWidgetId = WidgetCanvasLayout.appWidgetIdOf(cardKey)
-                    // Resizing a hosted widget only moves the outline; the widget itself is
-                    // resized once on commit so RemoteViews don't re-inflate per keypress
-                    val p = if (appWidgetId != null && cardKey == arrangeKey && arrangeTool == ArrangeTool.RESIZE) {
-                        placed[cardKey] ?: livePlacement
-                    } else {
-                        livePlacement
-                    }
-                    val isCardFocused = focusSection == WidgetFocusSection.CANVAS && focusedKey == cardKey && !presetsOpen
-                    key(cardKey) {
-                        val slotHeight = with(density) { (p.gridH * stepPx).toDp() }
-                        val slotWidth = with(density) { (p.gridW * stepPx).toDp() }
-                        val deco = livePlacement.deco
-                        // Tape / pins replace a custom 9-slice frame with a plain stitched border
-                        val plainBorder = deco != DecoStyle.NONE
-                        val isNative = appWidgetId == null
-                        val stickerDesign = WidgetCanvasLayout.stickerDesignOf(cardKey)
-                        // Native cards grow to their content; the sticky note and stickers fill
-                        // their slot exactly, like hosted widgets
-                        val growsWithContent = isNative && stickerDesign == null &&
-                            cardKey != WidgetCanvasLayout.KEY_STICKY_NOTE
-                        // One unclipped wrapper per slot: carries the canvas position and zIndex,
-                        // and lets tape, pins and focus glows draw past the card edge
-                        Box(
-                            modifier = Modifier
-                                .zIndex(p.zIndex)
-                                .offset { IntOffset(p.gridX * stepPx, p.gridY * stepPx) }
-                                .width(slotWidth)
-                                .then(
-                                    if (growsWithContent) {
-                                        // Native cards: the slot is a minimum, so content never gets squashed
-                                        Modifier
-                                            .heightIn(min = slotHeight)
-                                            .onSizeChanged { nativeHeightsPx[cardKey] = it.height }
-                                    } else {
-                                        Modifier.height(slotHeight)
-                                    }
-                                )
-                                .graphicsLayer { clip = false }
-                        ) {
-                            when (cardKey) {
-                                WidgetCanvasLayout.KEY_NOW_PLAYING -> NowPlayingCard(
-                                    mediaState = mediaState,
-                                    focusedControl = if (isCardFocused && arrangeKey == null) nowPlayingCol else -1,
-                                    onPrevious = { MediaSessionTracker.skipToPrevious() },
-                                    onPlayPause = { MediaSessionTracker.togglePlayPause() },
-                                    onNext = { MediaSessionTracker.skipToNext() },
-                                    onOpenMediaApp = { MediaSessionTracker.openCurrentMediaApp(context) },
-                                    miniSkin = nowPlayingMini,
-                                    plainBorder = plainBorder,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                WidgetCanvasLayout.KEY_SYSTEM_MONITOR -> SystemMonitorCard(
-                                    isActivePage = isActivePage,
-                                    isFocused = isCardFocused,
-                                    onCardClick = {
-                                        if (arrangeKey == null) {
-                                            focusCanvas(cardKey)
-                                            systemMonitorRefreshTrigger++
-                                        }
-                                    },
-                                    triggerRefreshKey = systemMonitorRefreshTrigger,
-                                    plainBorder = plainBorder,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                WidgetCanvasLayout.KEY_PHOTO_FRAME -> PhotoFrameCard(
-                                    photo = photoFrameBitmap,
-                                    frameStyle = photoFrameStyle,
-                                    label = photoFrameLabel,
-                                    isFocused = isCardFocused,
-                                    onClick = {
-                                        if (arrangeKey == null) {
-                                            focusCanvas(cardKey)
-                                            showPhotoFrameDialog = true
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                WidgetCanvasLayout.KEY_STICKY_NOTE -> StickyNoteCard(
-                                    text = stickyNoteText,
-                                    isFocused = isCardFocused,
-                                    onClick = {
-                                        if (arrangeKey == null) {
-                                            focusCanvas(cardKey)
-                                            showStickyEditor = true
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                else -> if (stickerDesign != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .graphicsLayer { clip = false }
-                                            .softGlowFocus(isSelected = isCardFocused, cornerRadius = 24.dp)
-                                            .clickable {
-                                                if (arrangeKey == null) {
-                                                    focusCanvas(cardKey)
-                                                    optionsKey = cardKey
-                                                }
-                                            }
-                                    ) {
-                                        when (stickerDesign) {
-                                            is StickerDesign.BuiltIn -> ScrapbookSticker(
-                                                kind = stickerDesign.kind,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                            is StickerDesign.Custom -> customStickersById[stickerDesign.id]?.let { custom ->
-                                                CustomDieCutSticker(
-                                                    sticker = custom,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    val slot = appWidgetId?.let { slotsById[it] }
-                                    if (slot != null) {
-                                        AppWidgetHostCard(
-                                            slot = slot,
-                                            info = widgetInfos[slot.appWidgetId],
-                                            host = widgetHost,
-                                            isFocused = isCardFocused,
-                                            onFrameAttached = { id, frame -> widgetFrames[id] = frame },
-                                            onFrameDetached = { id, frame ->
-                                                if (widgetFrames[id] === frame) widgetFrames.remove(id)
-                                                if (interactingWidgetId == id) interactingWidgetId = null
-                                            },
-                                            onOptionsClick = {
-                                                if (arrangeKey == null) {
-                                                    endWidgetInteraction()
-                                                    focusCanvas(cardKey)
-                                                    optionsKey = cardKey
-                                                }
-                                            },
-                                            plainBorder = plainBorder,
-                                            showOptionsHandle = isCardFocused || arrangeKey != null,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-                            }
-                            if (stickerDesign == null) WidgetDecoOverlay(
-                                deco = deco,
-                                // Pins avoid the corner a card already uses: Now Playing's mascot
-                                // (top-left), a hosted widget's ⋯ handle (top-right)
-                                pinAtEnd = when {
-                                    cardKey == WidgetCanvasLayout.KEY_NOW_PLAYING -> !nowPlayingMini
-                                    !isNative -> false
-                                    else -> null
-                                },
-                                topInset = when (cardKey) {
-                                    WidgetCanvasLayout.KEY_NOW_PLAYING -> if (nowPlayingMini) 0.dp else 18.dp
-                                    WidgetCanvasLayout.KEY_PHOTO_FRAME -> 10.dp
-                                    else -> 0.dp
-                                },
-                                // The photo frame is a fixed 240dp centred in its slot
-                                sideInset = if (cardKey == WidgetCanvasLayout.KEY_PHOTO_FRAME) {
-                                    ((slotWidth - FrameWidth) / 2).coerceAtLeast(0.dp)
-                                } else {
-                                    0.dp
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // Arrange outline: drawn above every card so the slot stays visible under overlaps
-                val outlined = placementOf(arrangeKey)
-                if (outlined != null) {
-                    ArrangeStitchFrame(
-                        showResizeHandle = arrangeTool == ArrangeTool.RESIZE,
-                        modifier = Modifier
-                            .zIndex(Float.MAX_VALUE)
-                            .offset { IntOffset(outlined.gridX * stepPx, outlined.gridY * stepPx) }
-                            .size(
-                                width = with(density) { (outlined.gridW * stepPx).toDp() },
-                                height = with(density) { (outlined.gridH * stepPx).toDp() }
-                            )
-                    )
-                }
-            }
+            // 3. Freeform canvas. Isolated so D-pad focus moves and Arrange Move/Resize nudges
+            // only recompose the affected card slot instead of the entire Widgets page.
+            WidgetFreeformCanvas(
+                context = context,
+                focus = focus,
+                canvasKeys = canvasKeys,
+                placed = placed,
+                arrangeKey = arrangeKey,
+                arrangeTool = arrangeTool,
+                presetsOpen = presetsOpen,
+                canvasWidthPx = canvasWidthPx,
+                stepPx = stepPx,
+                nativeHeightsPx = nativeHeightsPx,
+                canvasTopPx = canvasTopPx,
+                mediaState = mediaState,
+                nowPlayingMini = nowPlayingMini,
+                isActivePage = isActivePage,
+                systemMonitorRefreshTrigger = systemMonitorRefreshTrigger,
+                photoFrameBitmap = photoFrameBitmap,
+                photoFrameStyle = photoFrameStyle,
+                photoFrameLabel = photoFrameLabel,
+                stickyNoteText = stickyNoteText,
+                customStickersById = customStickersById,
+                slotsById = slotsById,
+                widgetInfos = widgetInfos,
+                widgetHost = widgetHost,
+                widgetFrames = widgetFrames,
+                onFocusCanvas = ::focusCanvas,
+                onRefreshSystemMonitor = { systemMonitorRefreshTrigger++ },
+                onOpenPhotoFrameDialog = { showPhotoFrameDialog = true },
+                onOpenStickyEditor = { showStickyEditor = true },
+                onOpenCardOptions = { key -> optionsKey = key },
+                onEndWidgetInteraction = ::endWidgetInteraction,
+                onWidgetDetached = { id -> if (interactingWidgetId == id) interactingWidgetId = null }
+            )
 
             // Bottom action row: [ + Add Widget ] [ ✦ Presets ], LEFT/RIGHT between them
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 18.dp, bottom = 8.dp)
-                    // Hidden (but still laid out) while the edit bar floats over this spot
-                    .graphicsLayer {
-                        clip = false
-                        alpha = if (isEditing) 0f else 1f
-                    }
-                    .onPlaced {
-                        addPillTopPx.intValue = it.positionInParent().y.roundToInt()
-                        addPillHeightPx.intValue = it.size.height
-                    },
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CanvasActionPill(
-                    text = "+ Add Widget ♡",
-                    isFocused = focusSection == WidgetFocusSection.ADD_WIDGET && !isEditing,
-                    onClick = openWidgetPicker
-                )
-                CanvasActionPill(
-                    text = "✦ Presets",
-                    isFocused = focusSection == WidgetFocusSection.PRESETS && !isEditing,
-                    onClick = {
-                        focusSection = WidgetFocusSection.PRESETS
-                        openPresets()
-                    }
-                )
-            }
+            WidgetBottomActionsRow(
+                focus = focus,
+                isEditing = isEditing,
+                onAddWidgetClick = openWidgetPicker,
+                onPresetsClick = {
+                    focus.focusSection = WidgetFocusSection.PRESETS
+                    openPresets()
+                },
+                addPillTopPx = addPillTopPx,
+                addPillHeightPx = addPillHeightPx
+            )
 
             Spacer(modifier = Modifier.height(if (isEditing) EDIT_BOTTOM_INSET else SCROLL_BOTTOM_INSET))
         }
@@ -1651,11 +1496,11 @@ fun WidgetPage(
         )
 
         // 5. "Back to Home" Navigation Pill
-        KawaiiReturnHomePill(
-            isFocused = focusSection == WidgetFocusSection.HOME_PILL && !isEditing,
-            onClick = { navigateHomeAndReset() },
-            direction = HomePillDirection.RIGHT,
-            animateAlways = isActivePage,
+        WidgetReturnHomePillSlot(
+            focus = focus,
+            isEditing = isEditing,
+            isActivePage = isActivePage,
+            onNavigateHome = navigateHomeAndReset,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp)
@@ -1663,32 +1508,16 @@ fun WidgetPage(
 
         // 6a. Arrange HUD: mode, snapped size (dp) and layer, pinned at the top of the screen
         val hudKey = arrangeKey
-        val hudPlacement = placementOf(hudKey)
-        if (hudKey != null && hudPlacement != null) {
-            val visible = canvasKeys.filter { it in placed }
-            val layerRank = 1 + visible.count { other ->
-                other != hudKey && (placed[other]?.zIndex ?: 0f) < hudPlacement.zIndex
-            }
-            val mode = when (arrangeTool) {
-                ArrangeTool.BAR -> "ARRANGE"
-                ArrangeTool.MOVE -> "MOVE"
-                ArrangeTool.RESIZE -> "RESIZE"
-                ArrangeTool.LAYER -> "LAYER"
-            }
-            val step = WidgetCanvasLayout.STEP_DP
-            Text(
-                text = "✦ $mode • ${hudPlacement.gridW * step}×${hudPlacement.gridH * step} • Layer $layerRank/${visible.size} ✦",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = ActiveTheme.accentDeep,
-                maxLines = 1,
+        if (hudKey != null) {
+            WidgetArrangeHudSlot(
+                focus = focus,
+                hudKey = hudKey,
+                arrangeTool = arrangeTool,
+                canvasKeys = canvasKeys,
+                placed = placed,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 8.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(ActiveTheme.palette.focusedCardContainerEnd.copy(alpha = 0.95f))
-                    .border(1.2.dp, ActiveTheme.palette.focusedCardBorder, RoundedCornerShape(50))
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
 
@@ -1699,60 +1528,25 @@ fun WidgetPage(
         val arranging = arrangeKey
         when {
             arranging != null -> {
-                val actions = ArrangeAction.entries
-                val shown = placementOf(arranging)
-                EditPillBar(
-                    hint = when (arrangeTool) {
-                        ArrangeTool.BAR -> "✦ Arrange ✦ ◀▶ pick · OK · ↩ done"
-                        ArrangeTool.MOVE -> "✥ ◀▲▼▶ move · OK done"
-                        ArrangeTool.RESIZE -> "⤡ ${shown?.gridW ?: 0}×${shown?.gridH ?: 0} · ◀▶ width · ▲▼ height"
-                        ArrangeTool.LAYER -> "▲/2 to front · ▼/8 to back · OK done"
-                    },
-                    labels = actions.map { it.label },
-                    selectedIndex = if (arrangeTool == ArrangeTool.BAR) arrangeBarIndex else -1,
-                    activeIndex = when (arrangeTool) {
-                        ArrangeTool.BAR -> -1
-                        ArrangeTool.MOVE -> actions.indexOf(ArrangeAction.MOVE)
-                        ArrangeTool.RESIZE -> actions.indexOf(ArrangeAction.RESIZE)
-                        ArrangeTool.LAYER -> actions.indexOf(ArrangeAction.LAYER)
-                    },
+                WidgetArrangePillBarSlot(
+                    focus = focus,
+                    arrangingKey = arranging,
+                    arrangeTool = arrangeTool,
+                    placed = placed,
                     onPillClick = { index ->
                         if (arrangeTool != ArrangeTool.BAR) finishArrangeTool()
-                        arrangeBarIndex = index
-                        actions.getOrNull(index)?.let { runArrangeAction(it) }
+                        focus.arrangeBarIndex = index
+                        ArrangeAction.entries.getOrNull(index)?.let { runArrangeAction(it) }
                     },
                     modifier = barModifier
                 )
             }
             presetsOpen -> {
-                val labels = CollagePreset.entries.map { it.label } + "✕"
-                val customLabels = (1..WidgetRepository.CUSTOM_PRESET_SLOTS).flatMap { slot ->
-                    listOf("♡ My $slot", "✚ Save $slot")
-                }
-                // Apply pills for empty slots are dimmed
-                val dimmed = (1..WidgetRepository.CUSTOM_PRESET_SLOTS)
-                    .filter { customPresets.getOrNull(it - 1) == null }
-                    .mapTo(HashSet()) { labels.size + (it - 1) * 2 }
-                val hint = if (presetIndex < PRESET_ROW1) {
-                    "✦ Quick collage ✦ ◀▶ pick · ▼ my layouts · OK"
-                } else {
-                    val pill = presetIndex - PRESET_ROW1
-                    val slot = pill / 2 + 1
-                    when {
-                        pill % 2 == 1 -> "✚ OK saves this layout as My $slot"
-                        customPresets.getOrNull(slot - 1) == null -> "My $slot is empty · ▶ save first"
-                        else -> "♡ OK restores My Layout $slot"
-                    }
-                }
-                EditPillBar(
-                    hint = hint,
-                    labels = labels,
-                    secondRow = customLabels,
-                    dimmedIndices = dimmed,
-                    selectedIndex = presetIndex,
-                    activeIndex = -1,
+                WidgetPresetsPillBarSlot(
+                    focus = focus,
+                    customPresets = customPresets,
                     onPillClick = { index ->
-                        presetIndex = index
+                        focus.presetIndex = index
                         runPresetPill(index)
                     },
                     modifier = barModifier
@@ -2046,7 +1840,7 @@ private fun WidgetHeader(
         ) {
             Text(
                 text = "✦ Now Playing ✦",
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = ActiveTheme.textPrimary
             )
@@ -2060,7 +1854,6 @@ private fun CanvasActionPill(text: String, isFocused: Boolean, onClick: () -> Un
     val pillShape = RoundedCornerShape(50)
     Box(
         modifier = Modifier
-            .graphicsLayer { clip = false }
             .softGlowFocus(isSelected = isFocused, cornerRadius = 50.dp)
             .defaultMinSize(minHeight = 44.dp)
             .clip(pillShape)
@@ -2097,7 +1890,7 @@ private fun EditPillBar(
     dimmedIndices: Set<Int> = emptySet()
 ) {
     Column(
-        modifier = modifier.graphicsLayer { clip = false },
+        modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -2117,8 +1910,7 @@ private fun EditPillBar(
         listOf(labels to 0, secondRow to labels.size).forEach { (rowLabels, offset) ->
             if (rowLabels.isEmpty()) return@forEach
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.graphicsLayer { clip = false }
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 rowLabels.forEachIndexed { i, label ->
                     val index = offset + i
@@ -2127,7 +1919,6 @@ private fun EditPillBar(
                     val shape = RoundedCornerShape(50)
                     Box(
                         modifier = Modifier
-                            .graphicsLayer { clip = false }
                             // Outside the scroller: a bring-into-view request would reach the pager
                             .softGlowFocus(isSelected = isSelected, cornerRadius = 50.dp, bringIntoView = false)
                             .clip(shape)
@@ -2156,4 +1947,553 @@ private fun EditPillBar(
             }
         }
     }
+}
+
+@Composable
+private fun WidgetHeaderSlot(
+    focus: WidgetPageFocusState,
+    isEditing: Boolean,
+    isQuickSettingsVisible: Boolean,
+    isQuickSettingsExpanded: Boolean,
+    onHeaderClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isHeaderFocused by remember(focus, isEditing) {
+        derivedStateOf { focus.focusSection == WidgetFocusSection.HEADER && !isEditing }
+    }
+    WidgetHeader(
+        isQuickSettingsVisible = isQuickSettingsVisible,
+        isQuickSettingsExpanded = isQuickSettingsExpanded,
+        isHeaderFocused = isHeaderFocused,
+        onHeaderClick = onHeaderClick,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun WidgetQuickSettingsSlot(
+    focus: WidgetPageFocusState,
+    isActivePage: Boolean,
+    refreshKey: Int,
+    onPillClick: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focusedIndex by remember(focus) {
+        derivedStateOf {
+            if (focus.focusSection == WidgetFocusSection.QUICK_SETTINGS) focus.quickSettingsIndex else -1
+        }
+    }
+    QuickSettingsCard(
+        isActivePage = isActivePage,
+        focusedIndex = focusedIndex,
+        onPillClick = onPillClick,
+        refreshKey = refreshKey,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun WidgetFreeformCanvas(
+    context: Context,
+    focus: WidgetPageFocusState,
+    canvasKeys: List<String>,
+    placed: Map<String, WidgetPlacement>,
+    arrangeKey: String?,
+    arrangeTool: ArrangeTool,
+    presetsOpen: Boolean,
+    canvasWidthPx: Int,
+    stepPx: Int,
+    nativeHeightsPx: MutableMap<String, Int>,
+    canvasTopPx: MutableIntState,
+    mediaState: MochibunMediaState,
+    nowPlayingMini: Boolean,
+    isActivePage: Boolean,
+    systemMonitorRefreshTrigger: Int,
+    photoFrameBitmap: ImageBitmap?,
+    photoFrameStyle: String,
+    photoFrameLabel: String,
+    stickyNoteText: String,
+    customStickersById: Map<String, CustomSticker>,
+    slotsById: Map<Int, WidgetSlot>,
+    widgetInfos: Map<Int, AppWidgetProviderInfo?>,
+    widgetHost: MochibunWidgetHost,
+    widgetFrames: MutableMap<Int, WidgetFrame>,
+    onFocusCanvas: (String) -> Unit,
+    onRefreshSystemMonitor: () -> Unit,
+    onOpenPhotoFrameDialog: () -> Unit,
+    onOpenStickyEditor: () -> Unit,
+    onOpenCardOptions: (String) -> Unit,
+    onEndWidgetInteraction: () -> Unit,
+    onWidgetDetached: (Int) -> Unit
+) {
+    val density = LocalDensity.current
+    val canvasBottomPx = canvasKeys.maxOfOrNull { key ->
+        val p = (if (arrangeKey != null && key == arrangeKey) focus.draft ?: placed[key] else placed[key])
+            ?: return@maxOfOrNull 0
+        p.gridY * stepPx + max(p.gridH * stepPx, nativeHeightsPx[key] ?: 0)
+    } ?: 0
+
+    Box(
+        modifier = Modifier
+            .width(with(density) { canvasWidthPx.toDp() })
+            .height(with(density) { canvasBottomPx.toDp() })
+            .onPlaced { canvasTopPx.intValue = it.positionInParent().y.roundToInt() }
+    ) {
+        canvasKeys.forEach { cardKey ->
+            key(cardKey) {
+                WidgetCanvasCardSlot(
+                    context = context,
+                    cardKey = cardKey,
+                    focus = focus,
+                    placed = placed,
+                    arrangeKey = arrangeKey,
+                    arrangeTool = arrangeTool,
+                    presetsOpen = presetsOpen,
+                    stepPx = stepPx,
+                    nativeHeightsPx = nativeHeightsPx,
+                    mediaState = mediaState,
+                    nowPlayingMini = nowPlayingMini,
+                    isActivePage = isActivePage,
+                    systemMonitorRefreshTrigger = systemMonitorRefreshTrigger,
+                    photoFrameBitmap = photoFrameBitmap,
+                    photoFrameStyle = photoFrameStyle,
+                    photoFrameLabel = photoFrameLabel,
+                    stickyNoteText = stickyNoteText,
+                    customStickersById = customStickersById,
+                    slotsById = slotsById,
+                    widgetInfos = widgetInfos,
+                    widgetHost = widgetHost,
+                    widgetFrames = widgetFrames,
+                    onFocusCanvas = onFocusCanvas,
+                    onRefreshSystemMonitor = onRefreshSystemMonitor,
+                    onOpenPhotoFrameDialog = onOpenPhotoFrameDialog,
+                    onOpenStickyEditor = onOpenStickyEditor,
+                    onOpenCardOptions = onOpenCardOptions,
+                    onEndWidgetInteraction = onEndWidgetInteraction,
+                    onWidgetDetached = onWidgetDetached
+                )
+            }
+        }
+
+        // Arrange outline: drawn above every card so the slot stays visible under overlaps
+        if (arrangeKey != null) {
+            WidgetArrangeOutlineSlot(
+                focus = focus,
+                arrangeKey = arrangeKey,
+                arrangeTool = arrangeTool,
+                placed = placed,
+                stepPx = stepPx
+            )
+        }
+    }
+}
+
+@Composable
+private fun WidgetCanvasCardSlot(
+    context: Context,
+    cardKey: String,
+    focus: WidgetPageFocusState,
+    placed: Map<String, WidgetPlacement>,
+    arrangeKey: String?,
+    arrangeTool: ArrangeTool,
+    presetsOpen: Boolean,
+    stepPx: Int,
+    nativeHeightsPx: MutableMap<String, Int>,
+    mediaState: MochibunMediaState,
+    nowPlayingMini: Boolean,
+    isActivePage: Boolean,
+    systemMonitorRefreshTrigger: Int,
+    photoFrameBitmap: ImageBitmap?,
+    photoFrameStyle: String,
+    photoFrameLabel: String,
+    stickyNoteText: String,
+    customStickersById: Map<String, CustomSticker>,
+    slotsById: Map<Int, WidgetSlot>,
+    widgetInfos: Map<Int, AppWidgetProviderInfo?>,
+    widgetHost: MochibunWidgetHost,
+    widgetFrames: MutableMap<Int, WidgetFrame>,
+    onFocusCanvas: (String) -> Unit,
+    onRefreshSystemMonitor: () -> Unit,
+    onOpenPhotoFrameDialog: () -> Unit,
+    onOpenStickyEditor: () -> Unit,
+    onOpenCardOptions: (String) -> Unit,
+    onEndWidgetInteraction: () -> Unit,
+    onWidgetDetached: (Int) -> Unit
+) {
+    val livePlacement = (if (cardKey == arrangeKey) focus.draft ?: placed[cardKey] else placed[cardKey]) ?: return
+    val density = LocalDensity.current
+    val appWidgetId = WidgetCanvasLayout.appWidgetIdOf(cardKey)
+    // Resizing a hosted widget only moves the outline; the widget itself is
+    // resized once on commit so RemoteViews don't re-inflate per keypress
+    val p = if (appWidgetId != null && cardKey == arrangeKey && arrangeTool == ArrangeTool.RESIZE) {
+        placed[cardKey] ?: livePlacement
+    } else {
+        livePlacement
+    }
+    val isCardFocused by remember(focus, cardKey, presetsOpen) {
+        derivedStateOf { focus.focusSection == WidgetFocusSection.CANVAS && focus.focusedKey == cardKey && !presetsOpen }
+    }
+    val slotHeight = with(density) { (p.gridH * stepPx).toDp() }
+    val slotWidth = with(density) { (p.gridW * stepPx).toDp() }
+    val deco = livePlacement.deco
+    // Tape / pins replace a custom 9-slice frame with a plain stitched border
+    val plainBorder = deco != DecoStyle.NONE
+    val isNative = appWidgetId == null
+    val stickerDesign = WidgetCanvasLayout.stickerDesignOf(cardKey)
+    // Native cards grow to their content; the sticky note and stickers fill
+    // their slot exactly, like hosted widgets
+    val growsWithContent = isNative && stickerDesign == null &&
+        cardKey != WidgetCanvasLayout.KEY_STICKY_NOTE
+
+    Box(
+        modifier = Modifier
+            .zIndex(p.zIndex)
+            .offset { IntOffset(p.gridX * stepPx, p.gridY * stepPx) }
+            .width(slotWidth)
+            .then(
+                if (growsWithContent) {
+                    // Native cards: the slot is a minimum, so content never gets squashed
+                    Modifier
+                        .heightIn(min = slotHeight)
+                        .onSizeChanged { nativeHeightsPx[cardKey] = it.height }
+                } else {
+                    Modifier.height(slotHeight)
+                }
+            )
+    ) {
+        when (cardKey) {
+            WidgetCanvasLayout.KEY_NOW_PLAYING -> {
+                val focusedControl by remember(focus, cardKey, arrangeKey, presetsOpen) {
+                    derivedStateOf {
+                        if (focus.focusSection == WidgetFocusSection.CANVAS &&
+                            focus.focusedKey == cardKey &&
+                            !presetsOpen &&
+                            arrangeKey == null
+                        ) {
+                            focus.nowPlayingCol
+                        } else {
+                            -1
+                        }
+                    }
+                }
+                NowPlayingCard(
+                    mediaState = mediaState,
+                    focusedControl = focusedControl,
+                    onPrevious = { MediaSessionTracker.skipToPrevious() },
+                    onPlayPause = { MediaSessionTracker.togglePlayPause() },
+                    onNext = { MediaSessionTracker.skipToNext() },
+                    onOpenMediaApp = { MediaSessionTracker.openCurrentMediaApp(context) },
+                    miniSkin = nowPlayingMini,
+                    plainBorder = plainBorder,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            WidgetCanvasLayout.KEY_SYSTEM_MONITOR -> SystemMonitorCard(
+                isActivePage = isActivePage,
+                isFocused = isCardFocused,
+                onCardClick = {
+                    if (arrangeKey == null) {
+                        onFocusCanvas(cardKey)
+                        onRefreshSystemMonitor()
+                    }
+                },
+                triggerRefreshKey = systemMonitorRefreshTrigger,
+                plainBorder = plainBorder,
+                modifier = Modifier.fillMaxWidth()
+            )
+            WidgetCanvasLayout.KEY_PHOTO_FRAME -> PhotoFrameCard(
+                photo = photoFrameBitmap,
+                frameStyle = photoFrameStyle,
+                label = photoFrameLabel,
+                isFocused = isCardFocused,
+                onClick = {
+                    if (arrangeKey == null) {
+                        onFocusCanvas(cardKey)
+                        onOpenPhotoFrameDialog()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            WidgetCanvasLayout.KEY_STICKY_NOTE -> StickyNoteCard(
+                text = stickyNoteText,
+                isFocused = isCardFocused,
+                onClick = {
+                    if (arrangeKey == null) {
+                        onFocusCanvas(cardKey)
+                        onOpenStickyEditor()
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> if (stickerDesign != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .softGlowFocus(isSelected = isCardFocused, cornerRadius = 24.dp)
+                        .clickable {
+                            if (arrangeKey == null) {
+                                onFocusCanvas(cardKey)
+                                onOpenCardOptions(cardKey)
+                            }
+                        }
+                ) {
+                    when (stickerDesign) {
+                        is StickerDesign.BuiltIn -> ScrapbookSticker(
+                            kind = stickerDesign.kind,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        is StickerDesign.Custom -> customStickersById[stickerDesign.id]?.let { custom ->
+                            CustomDieCutSticker(
+                                sticker = custom,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            } else {
+                val slot = appWidgetId?.let { slotsById[it] }
+                if (slot != null) {
+                    AppWidgetHostCard(
+                        slot = slot,
+                        info = widgetInfos[slot.appWidgetId],
+                        host = widgetHost,
+                        isFocused = isCardFocused,
+                        onFrameAttached = { id, frame -> widgetFrames[id] = frame },
+                        onFrameDetached = { id, frame ->
+                            if (widgetFrames[id] === frame) widgetFrames.remove(id)
+                            onWidgetDetached(id)
+                        },
+                        onOptionsClick = {
+                            if (arrangeKey == null) {
+                                onEndWidgetInteraction()
+                                onFocusCanvas(cardKey)
+                                onOpenCardOptions(cardKey)
+                            }
+                        },
+                        plainBorder = plainBorder,
+                        showOptionsHandle = isCardFocused || arrangeKey != null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+        if (stickerDesign == null) WidgetDecoOverlay(
+            deco = deco,
+            // Pins avoid the corner a card already uses: Now Playing's mascot
+            // (top-left), a hosted widget's ⋯ handle (top-right)
+            pinAtEnd = when {
+                cardKey == WidgetCanvasLayout.KEY_NOW_PLAYING -> !nowPlayingMini
+                !isNative -> false
+                else -> null
+            },
+            topInset = when (cardKey) {
+                WidgetCanvasLayout.KEY_NOW_PLAYING -> if (nowPlayingMini) 0.dp else 18.dp
+                WidgetCanvasLayout.KEY_PHOTO_FRAME -> 10.dp
+                else -> 0.dp
+            },
+            // The photo frame is a fixed 240dp centred in its slot
+            sideInset = if (cardKey == WidgetCanvasLayout.KEY_PHOTO_FRAME) {
+                ((slotWidth - FrameWidth) / 2).coerceAtLeast(0.dp)
+            } else {
+                0.dp
+            }
+        )
+    }
+}
+
+@Composable
+private fun WidgetArrangeOutlineSlot(
+    focus: WidgetPageFocusState,
+    arrangeKey: String,
+    arrangeTool: ArrangeTool,
+    placed: Map<String, WidgetPlacement>,
+    stepPx: Int
+) {
+    val outlined = focus.draft ?: placed[arrangeKey] ?: return
+    val density = LocalDensity.current
+    ArrangeStitchFrame(
+        showResizeHandle = arrangeTool == ArrangeTool.RESIZE,
+        modifier = Modifier
+            .zIndex(Float.MAX_VALUE)
+            .offset { IntOffset(outlined.gridX * stepPx, outlined.gridY * stepPx) }
+            .size(
+                width = with(density) { (outlined.gridW * stepPx).toDp() },
+                height = with(density) { (outlined.gridH * stepPx).toDp() }
+            )
+    )
+}
+
+@Composable
+private fun WidgetBottomActionsRow(
+    focus: WidgetPageFocusState,
+    isEditing: Boolean,
+    onAddWidgetClick: () -> Unit,
+    onPresetsClick: () -> Unit,
+    addPillTopPx: MutableIntState,
+    addPillHeightPx: MutableIntState
+) {
+    val addFocused by remember(focus, isEditing) {
+        derivedStateOf { focus.focusSection == WidgetFocusSection.ADD_WIDGET && !isEditing }
+    }
+    val presetsFocused by remember(focus, isEditing) {
+        derivedStateOf { focus.focusSection == WidgetFocusSection.PRESETS && !isEditing }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp, bottom = 8.dp)
+            // Hidden (but still laid out) while the edit bar floats over this spot
+            .graphicsLayer {
+                clip = false
+                alpha = if (isEditing) 0f else 1f
+            }
+            .onPlaced {
+                addPillTopPx.intValue = it.positionInParent().y.roundToInt()
+                addPillHeightPx.intValue = it.size.height
+            },
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CanvasActionPill(
+            text = "+ Add Widget ♡",
+            isFocused = addFocused,
+            onClick = onAddWidgetClick
+        )
+        CanvasActionPill(
+            text = "✦ Presets",
+            isFocused = presetsFocused,
+            onClick = onPresetsClick
+        )
+    }
+}
+
+@Composable
+private fun WidgetReturnHomePillSlot(
+    focus: WidgetPageFocusState,
+    isEditing: Boolean,
+    isActivePage: Boolean,
+    onNavigateHome: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isFocused by remember(focus, isEditing) {
+        derivedStateOf { focus.focusSection == WidgetFocusSection.HOME_PILL && !isEditing }
+    }
+    KawaiiReturnHomePill(
+        isFocused = isFocused,
+        onClick = onNavigateHome,
+        direction = HomePillDirection.RIGHT,
+        animateAlways = isActivePage,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun WidgetArrangeHudSlot(
+    focus: WidgetPageFocusState,
+    hudKey: String,
+    arrangeTool: ArrangeTool,
+    canvasKeys: List<String>,
+    placed: Map<String, WidgetPlacement>,
+    modifier: Modifier = Modifier
+) {
+    val hudPlacement = focus.draft ?: placed[hudKey] ?: return
+    val visible = remember(canvasKeys, placed) { canvasKeys.filter { it in placed } }
+    val layerRank = 1 + visible.count { other ->
+        other != hudKey && (placed[other]?.zIndex ?: 0f) < hudPlacement.zIndex
+    }
+    val mode = when (arrangeTool) {
+        ArrangeTool.BAR -> "ARRANGE"
+        ArrangeTool.MOVE -> "MOVE"
+        ArrangeTool.RESIZE -> "RESIZE"
+        ArrangeTool.LAYER -> "LAYER"
+    }
+    val step = WidgetCanvasLayout.STEP_DP
+    Text(
+        text = "✦ $mode • ${hudPlacement.gridW * step}×${hudPlacement.gridH * step} • Layer $layerRank/${visible.size} ✦",
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        color = ActiveTheme.accentDeep,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(ActiveTheme.palette.focusedCardContainerEnd.copy(alpha = 0.95f))
+            .border(1.2.dp, ActiveTheme.palette.focusedCardBorder, RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+private fun WidgetArrangePillBarSlot(
+    focus: WidgetPageFocusState,
+    arrangingKey: String,
+    arrangeTool: ArrangeTool,
+    placed: Map<String, WidgetPlacement>,
+    onPillClick: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val actions = ArrangeAction.entries
+    val shown = if (arrangeTool == ArrangeTool.RESIZE) focus.draft ?: placed[arrangingKey] else null
+    val selectedIndex = if (arrangeTool == ArrangeTool.BAR) focus.arrangeBarIndex else -1
+    val labels = remember { actions.map { it.label } }
+    EditPillBar(
+        hint = when (arrangeTool) {
+            ArrangeTool.BAR -> "✦ Arrange ✦ ◀▶ pick · OK · ↩ done"
+            ArrangeTool.MOVE -> "✥ ◀▲▼▶ move · OK done"
+            ArrangeTool.RESIZE -> "⤡ ${shown?.gridW ?: 0}×${shown?.gridH ?: 0} · ◀▶ width · ▲▼ height"
+            ArrangeTool.LAYER -> "▲/2 to front · ▼/8 to back · OK done"
+        },
+        labels = labels,
+        selectedIndex = selectedIndex,
+        activeIndex = when (arrangeTool) {
+            ArrangeTool.BAR -> -1
+            ArrangeTool.MOVE -> actions.indexOf(ArrangeAction.MOVE)
+            ArrangeTool.RESIZE -> actions.indexOf(ArrangeAction.RESIZE)
+            ArrangeTool.LAYER -> actions.indexOf(ArrangeAction.LAYER)
+        },
+        onPillClick = onPillClick,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun WidgetPresetsPillBarSlot(
+    focus: WidgetPageFocusState,
+    customPresets: List<Map<String, WidgetPlacement>?>,
+    onPillClick: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val labels = remember { CollagePreset.entries.map { it.label } + "✕" }
+    val customLabels = remember {
+        (1..WidgetRepository.CUSTOM_PRESET_SLOTS).flatMap { slot ->
+            listOf("♡ My $slot", "✚ Save $slot")
+        }
+    }
+    // Apply pills for empty slots are dimmed
+    val dimmed = remember(customPresets, labels) {
+        (1..WidgetRepository.CUSTOM_PRESET_SLOTS)
+            .filter { customPresets.getOrNull(it - 1) == null }
+            .mapTo(HashSet()) { labels.size + (it - 1) * 2 }
+    }
+    val presetIndex = focus.presetIndex
+    val hint = if (presetIndex < PRESET_ROW1) {
+        "✦ Quick collage ✦ ◀▶ pick · ▼ my layouts · OK"
+    } else {
+        val pill = presetIndex - PRESET_ROW1
+        val slot = pill / 2 + 1
+        when {
+            pill % 2 == 1 -> "✚ OK saves this layout as My $slot"
+            customPresets.getOrNull(slot - 1) == null -> "My $slot is empty · ▶ save first"
+            else -> "♡ OK restores My Layout $slot"
+        }
+    }
+    EditPillBar(
+        hint = hint,
+        labels = labels,
+        secondRow = customLabels,
+        dimmedIndices = dimmed,
+        selectedIndex = presetIndex,
+        activeIndex = -1,
+        onPillClick = onPillClick,
+        modifier = modifier
+    )
 }

@@ -434,7 +434,6 @@ fun Modifier.kawaiiCardMotifs(
     primaryColor: Color? = null,
     glowColor: Color? = null
 ): Modifier = this
-    .graphicsLayer { clip = false }
     .then(
         KawaiiCardMotifsElement(
             isFocused = isFocused,
@@ -780,7 +779,6 @@ fun Modifier.mochibunCardBorder(
     allowCustomNineSlice: Boolean = true,
     styleOverride: CardBorderStyle? = null
 ): Modifier = this
-    .graphicsLayer { clip = false }
     .then(
         MochibunCardBorderElement(
             cornerRadius = cornerRadius,
@@ -1122,7 +1120,6 @@ fun KawaiiCard(
 ) {
     Box(
         modifier = modifier
-            .graphicsLayer { clip = false }
             .kawaiiCardMotifs(
                 isFocused = isFocused,
                 cornerRadius = cornerRadius,
@@ -1446,7 +1443,7 @@ fun MochibunSectionHeader(
         )
         Text(
             text = "— ♡ $title ♡ —",
-            fontSize = 13.5.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = textColor,
             letterSpacing = 0.5.sp

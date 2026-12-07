@@ -1,6 +1,7 @@
 package one.crinklecod.mochibun.ui.components
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import one.crinklecod.mochibun.R
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
 import one.crinklecod.mochibun.ui.theme.palette
+import java.util.BitSet
 import kotlin.math.roundToInt
 
 private const val DOCOMO_TILE_PX = 12
@@ -31,18 +33,54 @@ private const val DOCOMO_ATLAS_ROWS = 11
 private const val DOCOMO_MAX_INDEX = DOCOMO_ATLAS_COLS * DOCOMO_ATLAS_ROWS - 1
 private val DOCOMO_TILE_SIZE = IntSize(DOCOMO_TILE_PX, DOCOMO_TILE_PX)
 
+/**
+ * Monochrome 1-bit Docomo pictogram atlas backed by an [Bitmap.Config.ALPHA_8] bitmap (~25 KB CPU
+ * + ~25 KB GPU instead of ~200 KB for ARGB_8888) plus a compact [BitSet] (~3.2 KB) for die-cut
+ * sticker baking without calling `readPixels()` on an `ALPHA_8` bitmap.
+ */
+private class DocomoAtlas(
+    val image: ImageBitmap,
+    val width: Int,
+    val height: Int,
+    private val alphaBits: BitSet
+) {
+    fun isOpaque(x: Int, y: Int): Boolean = alphaBits.get(y * width + x)
+}
+
 @Volatile
-private var cachedDocomoAtlas: ImageBitmap? = null
+private var cachedDocomoAtlas: DocomoAtlas? = null
 private val docomoAtlasLock = Any()
 
-private fun getOrLoadDocomoAtlas(context: Context): ImageBitmap? {
+private fun getOrLoadDocomoAtlas(context: Context): DocomoAtlas? {
     cachedDocomoAtlas?.let { return it }
     return synchronized(docomoAtlasLock) {
         cachedDocomoAtlas ?: run {
-            val opts = BitmapFactory.Options().apply { inScaled = false }
-            BitmapFactory.decodeResource(context.resources, R.drawable.docomo_atlas, opts)
-                ?.asImageBitmap()
-                ?.also { cachedDocomoAtlas = it }
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeResource(context.resources, R.drawable.docomo_atlas, opts)
+                ?: return@synchronized null
+            val w = decoded.width
+            val h = decoded.height
+            val pixels = IntArray(w * h)
+            decoded.getPixels(pixels, 0, w, 0, 0, w, h)
+            val bits = BitSet(w * h)
+            for (i in pixels.indices) {
+                if ((pixels[i] ushr 24) > 127) {
+                    bits.set(i)
+                }
+            }
+            val alphaBitmap = decoded.extractAlpha()
+            if (alphaBitmap !== decoded) {
+                decoded.recycle()
+            }
+            DocomoAtlas(
+                image = alphaBitmap.asImageBitmap(),
+                width = w,
+                height = h,
+                alphaBits = bits
+            ).also { cachedDocomoAtlas = it }
         }
     }
 }
@@ -90,7 +128,7 @@ fun DocomoPictogram(
         IntOffset(col * DOCOMO_TILE_PX, row * DOCOMO_TILE_PX)
     }
     val colorFilter = remember(effectiveTint) {
-        ColorFilter.tint(effectiveTint, BlendMode.SrcAtop)
+        ColorFilter.tint(effectiveTint, BlendMode.SrcIn)
     }
 
     Canvas(modifier = modifier.size(size)) {
@@ -105,7 +143,7 @@ fun DocomoPictogram(
             this.size.height.roundToInt().coerceAtLeast(1)
         )
         drawImage(
-            image = atlas,
+            image = atlas.image,
             srcOffset = srcOffset,
             srcSize = DOCOMO_TILE_SIZE,
             dstOffset = IntOffset.Zero,
@@ -125,13 +163,11 @@ private const val DIE_CUT_TILE = DOCOMO_TILE_PX + 2 * DIE_CUT_PAD
  * (enclosed holes included, so outline glyphs aren't see-through) grown one pixel in every
  * direction in white; and a one-pixel [rim] round that. Pure pixel work on a 1 KB bitmap.
  */
-private fun bakeDieCutPictogram(atlas: ImageBitmap, srcX: Int, srcY: Int, tint: Int, rim: Int): ImageBitmap {
+private fun bakeDieCutPictogram(atlas: DocomoAtlas, srcX: Int, srcY: Int, tint: Int, rim: Int): ImageBitmap {
     val n = DIE_CUT_TILE
-    val tile = IntArray(DOCOMO_TILE_PX * DOCOMO_TILE_PX)
-    atlas.readPixels(tile, startX = srcX, startY = srcY, width = DOCOMO_TILE_PX, height = DOCOMO_TILE_PX)
     val glyph = BooleanArray(n * n)
     for (y in 0 until DOCOMO_TILE_PX) for (x in 0 until DOCOMO_TILE_PX) {
-        glyph[(y + DIE_CUT_PAD) * n + x + DIE_CUT_PAD] = (tile[y * DOCOMO_TILE_PX + x] ushr 24) > 127
+        glyph[(y + DIE_CUT_PAD) * n + x + DIE_CUT_PAD] = atlas.isOpaque(srcX + x, srcY + y)
     }
     // Flood the outside from the padded border; whatever it can't reach is part of the sticker
     val outside = BooleanArray(n * n)
@@ -169,7 +205,7 @@ private fun bakeDieCutPictogram(atlas: ImageBitmap, srcX: Int, srcY: Int, tint: 
             else -> 0
         }
     }
-    return android.graphics.Bitmap.createBitmap(out, n, n, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+    return Bitmap.createBitmap(out, n, n, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 
 /**

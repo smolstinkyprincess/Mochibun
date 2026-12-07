@@ -40,12 +40,72 @@ class T9DictionaryEngine(
         val displayName: String
     )
 
+    /**
+     * Compact flat-buffer dictionary table: stores all digit signatures and UTF-8 words inside
+     * two contiguous [ByteArray]s plus parallel [IntArray] offset tables, eliminating ~60,000
+     * individual [String] heap objects on 32-bit Dalvik/ART and zeroing GC pointer-scan overhead.
+     */
     private class DictionaryData(
         val id: String,
-        val digits: Array<String>,
-        val words: Array<String>,
+        val size: Int,
+        val digitsBytes: ByteArray,
+        val digitsOffsets: IntArray,
+        val wordsBytes: ByteArray,
+        val wordsOffsets: IntArray,
         val freqs: IntArray
-    )
+    ) {
+        fun compareDigits(index: Int, target: String): Int {
+            val start = digitsOffsets[index]
+            val len = digitsOffsets[index + 1] - start
+            val targetLen = target.length
+            val minLen = minOf(len, targetLen)
+            for (k in 0 until minLen) {
+                val a = digitsBytes[start + k].toInt() and 0xFF
+                val b = target[k].code
+                if (a != b) return a - b
+            }
+            return len - targetLen
+        }
+
+        fun digitsEquals(index: Int, target: String): Boolean {
+            val start = digitsOffsets[index]
+            val len = digitsOffsets[index + 1] - start
+            if (len != target.length) return false
+            for (k in 0 until len) {
+                if ((digitsBytes[start + k].toInt() and 0xFF) != target[k].code) return false
+            }
+            return true
+        }
+
+        fun digitsStartsWith(index: Int, prefix: String): Boolean {
+            val start = digitsOffsets[index]
+            val len = digitsOffsets[index + 1] - start
+            val pLen = prefix.length
+            if (len < pLen) return false
+            for (k in 0 until pLen) {
+                if ((digitsBytes[start + k].toInt() and 0xFF) != prefix[k].code) return false
+            }
+            return true
+        }
+
+        fun digitsLength(index: Int): Int = digitsOffsets[index + 1] - digitsOffsets[index]
+
+        fun wordAt(index: Int): String {
+            val start = wordsOffsets[index]
+            val len = wordsOffsets[index + 1] - start
+            return String(wordsBytes, start, len, Charsets.UTF_8)
+        }
+
+        fun wordEquals(index: Int, utf8Bytes: ByteArray): Boolean {
+            val start = wordsOffsets[index]
+            val len = wordsOffsets[index + 1] - start
+            if (len != utf8Bytes.size) return false
+            for (k in 0 until len) {
+                if (wordsBytes[start + k] != utf8Bytes[k]) return false
+            }
+            return true
+        }
+    }
 
     private class ParsedEntry(
         val digits: String,
@@ -129,6 +189,18 @@ class T9DictionaryEngine(
         ready = true
     }
 
+    /**
+     * Releases the in-memory dictionary tables under background memory pressure while keeping
+     * learned user stats and user words intact. Invalidates any in-flight [loadAsync] job so a
+     * stale background parse cannot re-populate after trim; the next predictive T9 input view
+     * reloads asynchronously.
+     */
+    fun releaseForMemory() {
+        loadGeneration.incrementAndGet()
+        snapshot = null
+        ready = false
+    }
+
     /** Replaces both learned stores from preferences and rebuilds the active user-word index. */
     fun reloadLearnedData(statsJson: String?, userWordsJson: String?) {
         userStats.loadFromJsonString(statsJson)
@@ -152,10 +224,11 @@ class T9DictionaryEngine(
         if (!ready || data == null) return false
         val clean = word.lowercase(Locale.ROOT)
         val sig = T9Keymap.signature(clean) ?: return false
-        val start = lowerBound(data.digits, sig)
+        val cleanBytes = clean.toByteArray(Charsets.UTF_8)
+        val start = lowerBound(data, sig)
         var i = start
-        while (i < data.digits.size && data.digits[i] == sig) {
-            if (data.words[i] == clean) return true
+        while (i < data.size && data.digitsEquals(i, sig)) {
+            if (data.wordEquals(i, cleanBytes)) return true
             i++
         }
         return false
@@ -173,16 +246,16 @@ class T9DictionaryEngine(
         val index = ensureUserWordIndex(data.id)
         val userMatches = index.byDigits[seq].orEmpty()
 
-        val start = lowerBound(data.digits, seq)
-        val hasDict = start < data.digits.size && data.digits[start] == seq
+        val start = lowerBound(data, seq)
+        val hasDict = start < data.size && data.digitsEquals(start, seq)
         if (!hasDict && userMatches.isEmpty()) return emptyList()
 
         val dictMatches = if (hasDict) {
             val hasLearned = userStats.hasAnyFor(data.id)
             val list = ArrayList<Match>(8)
             var i = start
-            while (i < data.digits.size && data.digits[i] == seq) {
-                val w = data.words[i]
+            while (i < data.size && data.digitsEquals(i, seq)) {
+                val w = data.wordAt(i)
                 val learned = if (hasLearned) userStats.countFor(data.id, w) else 0
                 list.add(Match(word = w, freq = data.freqs[i], learnedCount = learned))
                 i++
@@ -241,8 +314,8 @@ class T9DictionaryEngine(
         val remaining = limit - out.size
         if (remaining <= 0) return out
 
-        val start = lowerBound(data.digits, prefix)
-        if (start >= data.digits.size || !data.digits[start].startsWith(prefix)) return out
+        val start = lowerBound(data, prefix)
+        if (start >= data.size || !data.digitsStartsWith(start, prefix)) return out
 
         val seenUserWords = if (userComps.isNotEmpty()) {
             HashSet<String>(userComps.size).apply {
@@ -255,12 +328,11 @@ class T9DictionaryEngine(
         val dictBest = ArrayList<Match>(remaining + 1)
         var i = start
         var scanned = 0
-        while (i < data.digits.size && scanned < SCAN_CAP) {
-            val d = data.digits[i]
-            if (!d.startsWith(prefix)) break
+        while (i < data.size && scanned < SCAN_CAP) {
+            if (!data.digitsStartsWith(i, prefix)) break
             scanned++
-            if (d.length > prefix.length) {
-                val w = data.words[i]
+            if (data.digitsLength(i) > prefix.length) {
+                val w = data.wordAt(i)
                 if (w !in seenUserWords) {
                     val freq = data.freqs[i]
                     val learned = if (hasLearned) userStats.countFor(data.id, w) else 0
@@ -379,7 +451,7 @@ class T9DictionaryEngine(
             val parsed = customFile.bufferedReader(Charsets.UTF_8).use { reader ->
                 parseReader(dictId, reader)
             }
-            if (parsed.digits.isEmpty()) return null
+            if (parsed.size == 0) return null
             return parsed
         }
         return null
@@ -420,10 +492,37 @@ class T9DictionaryEngine(
         )
 
         val count = entries.size
-        val digits = Array(count) { entries[it].digits }
-        val words = Array(count) { entries[it].word }
-        val freqs = IntArray(count) { entries[it].freq }
-        return DictionaryData(dictId, digits, words, freqs)
+        var totalDigitsBytes = 0
+        var totalWordsBytes = 0
+        val encodedWords = Array(count) { i ->
+            totalDigitsBytes += entries[i].digits.length
+            val wb = entries[i].word.toByteArray(Charsets.UTF_8)
+            totalWordsBytes += wb.size
+            wb
+        }
+        val digitsBytes = ByteArray(totalDigitsBytes)
+        val digitsOffsets = IntArray(count + 1)
+        val wordsBytes = ByteArray(totalWordsBytes)
+        val wordsOffsets = IntArray(count + 1)
+        val freqs = IntArray(count)
+        var dPos = 0
+        var wPos = 0
+        for (i in 0 until count) {
+            val entry = entries[i]
+            digitsOffsets[i] = dPos
+            val d = entry.digits
+            for (k in 0 until d.length) {
+                digitsBytes[dPos++] = d[k].code.toByte()
+            }
+            wordsOffsets[i] = wPos
+            val wb = encodedWords[i]
+            System.arraycopy(wb, 0, wordsBytes, wPos, wb.size)
+            wPos += wb.size
+            freqs[i] = entry.freq
+        }
+        digitsOffsets[count] = dPos
+        wordsOffsets[count] = wPos
+        return DictionaryData(dictId, count, digitsBytes, digitsOffsets, wordsBytes, wordsOffsets, freqs)
     }
 
     private fun parseLine(trimmed: String, lineRankIndex: Int): ParsedEntry? {
@@ -478,12 +577,12 @@ class T9DictionaryEngine(
         return true
     }
 
-    private fun lowerBound(digits: Array<String>, target: String): Int {
+    private fun lowerBound(data: DictionaryData, target: String): Int {
         var lo = 0
-        var hi = digits.size
+        var hi = data.size
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
-            if (digits[mid] < target) {
+            if (data.compareDigits(mid, target) < 0) {
                 lo = mid + 1
             } else {
                 hi = mid

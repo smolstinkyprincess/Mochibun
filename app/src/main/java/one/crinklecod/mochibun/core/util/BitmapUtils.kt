@@ -10,10 +10,12 @@ import android.util.Log
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.SoftReference
 
 fun drawableToBitmap(
     drawable: Drawable,
-    targetSizePx: Int = 96
+    targetSizePx: Int = 96,
+    prepareToDraw: Boolean = false
 ): Bitmap {
     val intrinsicWidth = drawable.intrinsicWidth.coerceAtLeast(1)
     val intrinsicHeight = drawable.intrinsicHeight.coerceAtLeast(1)
@@ -42,31 +44,33 @@ fun drawableToBitmap(
 
     drawable.setBounds(0, 0, canvas.width, canvas.height)
     drawable.draw(canvas)
-    bitmap.prepareToDraw()
+    if (prepareToDraw) {
+        bitmap.prepareToDraw()
+    }
 
     return bitmap
 }
 
 private const val MAX_COMPACT_SCRATCH_PIXELS = 256 * 256
-private val compactScratchPixels = ThreadLocal<IntArray?>()
+private val compactScratchPixels = ThreadLocal<SoftReference<IntArray>?>()
 
 /**
  * Re-encodes a fully opaque icon as RGB_565, halving its pixel memory. Icons with any transparency
  * (adaptive-icon corners, most icon pack art) keep ARGB_8888, so nothing gains a black background.
  *
- * Uses a thread-local scratch [IntArray] for icon-sized bitmaps to avoid transient array churn
- * across 80+ app drawer icons.
+ * Uses a softly-referenced thread-local scratch [IntArray] for icon-sized bitmaps to avoid
+ * transient array churn while allowing worker threads' idle buffers to be reclaimed under GC.
  */
 fun Bitmap.compactIfOpaque(): Bitmap {
     if (config != Bitmap.Config.ARGB_8888) return this
     val pixelCount = width * height
     if (pixelCount <= 0) return this
     val pixels = if (pixelCount <= MAX_COMPACT_SCRATCH_PIXELS) {
-        val existing = compactScratchPixels.get()
+        val existing = compactScratchPixels.get()?.get()
         if (existing != null && existing.size >= pixelCount) {
             existing
         } else {
-            IntArray(pixelCount).also { compactScratchPixels.set(it) }
+            IntArray(pixelCount).also { compactScratchPixels.set(SoftReference(it)) }
         }
     } else {
         IntArray(pixelCount)

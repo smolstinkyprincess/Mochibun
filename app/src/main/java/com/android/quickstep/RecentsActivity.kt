@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -562,6 +563,8 @@ fun TaskCard(
                 scaleX = scale
                 scaleY = scale
                 alpha = cardAlpha
+                // Avoid allocating a full-size offscreen FBO per unfocused task card on MT6761
+                compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             .draggable(
                 state = draggableState,
@@ -685,7 +688,7 @@ fun TaskCard(
             ) {
                 Text(
                     text = "✕",
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     color = if (isDismissFocused) ActiveTheme.accentDeep else ActiveTheme.textPrimary,
                     fontWeight = FontWeight.Bold
                 )

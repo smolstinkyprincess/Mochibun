@@ -316,14 +316,14 @@ fun IconPickerDialog(
                             // Cache misses decode on IO, never during grid composition
                             val iconBitmap by produceState<ImageBitmap?>(
                                 initialValue = remember(iconName, context) {
-                                    IconPackManager.peekCachedImageBitmap(context, iconName, 96)
+                                    IconPackManager.peekCachedImageBitmap(context, iconName, IconPackManager.APP_ICON_SIZE_PX)
                                 },
                                 iconName,
                                 context
                             ) {
                                 if (value == null) {
                                     value = withContext(Dispatchers.IO) {
-                                        IconPackManager.getCachedImageBitmap(context, iconName, 96)
+                                        IconPackManager.getCachedImageBitmap(context, iconName, IconPackManager.APP_ICON_SIZE_PX)
                                     }
                                 }
                             }

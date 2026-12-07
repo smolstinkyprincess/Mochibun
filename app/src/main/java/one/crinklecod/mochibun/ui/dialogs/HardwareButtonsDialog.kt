@@ -131,7 +131,7 @@ fun RetroKeyBadge(
         }
         Text(
             text = label,
-            fontSize = 10.5.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = textCol
         )
@@ -473,7 +473,7 @@ fun HardwareButtonsDialog(
                     Text(
                         text = "Listening for physical key...",
                         color = ActiveTheme.accentDeep,
-                        fontSize = 12.5.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -496,7 +496,7 @@ fun HardwareButtonsDialog(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = configuredBadges.joinToString(" • "),
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             color = ActiveTheme.textPrimary.copy(alpha = 0.7f),
                             textAlign = TextAlign.Center
                         )
@@ -525,7 +525,7 @@ fun HardwareButtonsDialog(
                         Text(
                             text = keyName,
                             color = ActiveTheme.accentDeep,
-                            fontSize = 12.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }

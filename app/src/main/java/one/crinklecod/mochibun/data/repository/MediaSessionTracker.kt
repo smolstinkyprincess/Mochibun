@@ -209,6 +209,32 @@ object MediaSessionTracker {
     }
 
     /**
+     * Releases any decoded album artwork bitmap under critical background memory pressure.
+     * Reloads lazily via [refreshArtworkIfNeeded] when the launcher returns to foreground.
+     */
+    fun clearArtworkCache() {
+        mainHandler.post {
+            cancelArtworkDecode()
+            val current = _mediaState.value
+            if (current.artwork != null) {
+                _mediaState.value = current.copy(artwork = null)
+            }
+        }
+    }
+
+    /**
+     * Reloads artwork for the active media controller if it was previously evicted by [clearArtworkCache].
+     */
+    fun refreshArtworkIfNeeded() {
+        mainHandler.post {
+            val controller = activeController ?: return@post
+            if (_mediaState.value.artwork == null) {
+                updateFromController(controller)
+            }
+        }
+    }
+
+    /**
      * Playback-only refresh: updates play flag, position and speed without re-reading metadata
      * (a binder round-trip that unparcels a fresh artwork bitmap) or restarting the art decode.
      */

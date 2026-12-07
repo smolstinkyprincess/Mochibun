@@ -31,7 +31,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -93,23 +92,29 @@ fun NotificationsScreen(
     val pageFocusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 
-    var focusTarget by remember { mutableStateOf(NotifFocusTarget.NOTIFICATION_CARD) }
-    var focusedCardIndex by remember { mutableIntStateOf(0) }
-    var focusedCardAction by remember { mutableIntStateOf(0) } // 0 = Card Body, 1 = Dismiss Button
+    // Kept in MutableState containers (never read via `by` in this root body) so D-pad Up/Down/
+    // Left/Right steps only recompose the affected banner/card/pill instead of the whole screen.
+    val focusTargetState = remember { mutableStateOf(NotifFocusTarget.NOTIFICATION_CARD) }
+    val focusedCardIndexState = remember { mutableIntStateOf(0) }
+    val focusedCardActionState = remember { mutableIntStateOf(0) } // 0 = Card Body, 1 = Dismiss Button
     var sawCenterDown by remember { mutableStateOf(false) }
+
+    val focusTargetProvider = remember(focusTargetState) { { focusTargetState.value } }
+    val focusedCardIndexProvider = remember(focusedCardIndexState) { { focusedCardIndexState.intValue } }
+    val focusedCardActionProvider = remember(focusedCardActionState) { { focusedCardActionState.intValue } }
 
     // Synchronize focus targets when notification counts or access permissions change
     LaunchedEffect(notifications.size, hasAccess) {
         if (!hasAccess) {
-            focusTarget = NotifFocusTarget.TOP_ACTION
-            focusedCardAction = 0
+            focusTargetState.value = NotifFocusTarget.TOP_ACTION
+            focusedCardActionState.intValue = 0
         } else if (notifications.isEmpty()) {
-            focusTarget = NotifFocusTarget.HOME_PILL
-            focusedCardAction = 0
-            focusedCardIndex = 0
+            focusTargetState.value = NotifFocusTarget.HOME_PILL
+            focusedCardActionState.intValue = 0
+            focusedCardIndexState.intValue = 0
         } else {
-            if (focusTarget == NotifFocusTarget.NOTIFICATION_CARD) {
-                focusedCardIndex = focusedCardIndex.coerceIn(0, notifications.size - 1)
+            if (focusTargetState.value == NotifFocusTarget.NOTIFICATION_CARD) {
+                focusedCardIndexState.intValue = focusedCardIndexState.intValue.coerceIn(0, notifications.size - 1)
             }
         }
     }
@@ -117,7 +122,7 @@ fun NotificationsScreen(
     // Scroll LazyColumn to keep focused element visible
     LaunchedEffect(isActivePage, listState) {
         if (!isActivePage) return@LaunchedEffect
-        snapshotFlow { focusTarget to focusedCardIndex }.collectLatest { (target, cardIndex) ->
+        snapshotFlow { focusTargetState.value to focusedCardIndexState.intValue }.collectLatest { (target, cardIndex) ->
             when (target) {
                 NotifFocusTarget.TOP_ACTION -> {
                     listState.animateScrollToItem(0)
@@ -142,13 +147,13 @@ fun NotificationsScreen(
     LaunchedEffect(isActivePage) {
         if (isActivePage) {
             if (!NotificationTracker.hasNotificationAccess(context)) {
-                focusTarget = NotifFocusTarget.TOP_ACTION
+                focusTargetState.value = NotifFocusTarget.TOP_ACTION
             } else if (notifications.isNotEmpty()) {
-                focusTarget = NotifFocusTarget.NOTIFICATION_CARD
-                focusedCardIndex = 0
-                focusedCardAction = 0
+                focusTargetState.value = NotifFocusTarget.NOTIFICATION_CARD
+                focusedCardIndexState.intValue = 0
+                focusedCardActionState.intValue = 0
             } else {
-                focusTarget = NotifFocusTarget.HOME_PILL
+                focusTargetState.value = NotifFocusTarget.HOME_PILL
             }
 
             pageFocusRequester.awaitFocusSafely(attempts = 6)
@@ -181,7 +186,7 @@ fun NotificationsScreen(
                         sawCenterDown = true
                     } else if (event.type == KeyEventType.KeyUp && sawCenterDown) {
                         sawCenterDown = false
-                        when (focusTarget) {
+                        when (focusTargetState.value) {
                             NotifFocusTarget.TOP_ACTION -> {
                                 if (!hasAccess) {
                                     launchNotificationListenerSettings(context)
@@ -190,9 +195,9 @@ fun NotificationsScreen(
                                 }
                             }
                             NotifFocusTarget.NOTIFICATION_CARD -> {
-                                val item = notifications.getOrNull(focusedCardIndex)
+                                val item = notifications.getOrNull(focusedCardIndexState.intValue)
                                 if (item != null) {
-                                    if (focusedCardAction == 1) {
+                                    if (focusedCardActionState.intValue == 1) {
                                         // Dismiss button
                                         NotificationTracker.cancelNotification(item.key)
                                     } else {
@@ -218,8 +223,8 @@ fun NotificationsScreen(
                     native.keyCode == KeyEvent.KEYCODE_STAR ||
                     native.keyCode == KeyEvent.KEYCODE_DEL
                 ) {
-                    if (native.repeatCount == 0 && focusTarget == NotifFocusTarget.NOTIFICATION_CARD) {
-                        notifications.getOrNull(focusedCardIndex)?.let { item ->
+                    if (native.repeatCount == 0 && focusTargetState.value == NotifFocusTarget.NOTIFICATION_CARD) {
+                        notifications.getOrNull(focusedCardIndexState.intValue)?.let { item ->
                             NotificationTracker.cancelNotification(item.key)
                         }
                     }
@@ -228,26 +233,26 @@ fun NotificationsScreen(
 
                 when (native.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> {
-                        when (focusTarget) {
+                        when (focusTargetState.value) {
                             NotifFocusTarget.HOME_PILL -> {
                                 if (notifications.isNotEmpty()) {
-                                    focusTarget = NotifFocusTarget.NOTIFICATION_CARD
-                                    focusedCardIndex = notifications.size - 1
-                                    focusedCardAction = 0
+                                    focusTargetState.value = NotifFocusTarget.NOTIFICATION_CARD
+                                    focusedCardIndexState.intValue = notifications.size - 1
+                                    focusedCardActionState.intValue = 0
                                 } else if (!hasAccess) {
-                                    focusTarget = NotifFocusTarget.TOP_ACTION
+                                    focusTargetState.value = NotifFocusTarget.TOP_ACTION
                                 } else {
                                     performBoundaryHaptic(context)
                                 }
                             }
                             NotifFocusTarget.NOTIFICATION_CARD -> {
-                                if (focusedCardIndex > 0) {
-                                    focusedCardIndex--
-                                    focusedCardAction = 0
+                                if (focusedCardIndexState.intValue > 0) {
+                                    focusedCardIndexState.intValue--
+                                    focusedCardActionState.intValue = 0
                                 } else {
                                     // Move up to Top Action (Clear All or Permission)
-                                    focusTarget = NotifFocusTarget.TOP_ACTION
-                                    focusedCardAction = 0
+                                    focusTargetState.value = NotifFocusTarget.TOP_ACTION
+                                    focusedCardActionState.intValue = 0
                                 }
                             }
                             NotifFocusTarget.TOP_ACTION -> {
@@ -258,23 +263,23 @@ fun NotificationsScreen(
                     }
 
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        when (focusTarget) {
+                        when (focusTargetState.value) {
                             NotifFocusTarget.TOP_ACTION -> {
                                 if (notifications.isNotEmpty()) {
-                                    focusTarget = NotifFocusTarget.NOTIFICATION_CARD
-                                    focusedCardIndex = 0
-                                    focusedCardAction = 0
+                                    focusTargetState.value = NotifFocusTarget.NOTIFICATION_CARD
+                                    focusedCardIndexState.intValue = 0
+                                    focusedCardActionState.intValue = 0
                                 } else {
-                                    focusTarget = NotifFocusTarget.HOME_PILL
+                                    focusTargetState.value = NotifFocusTarget.HOME_PILL
                                 }
                             }
                             NotifFocusTarget.NOTIFICATION_CARD -> {
-                                if (focusedCardIndex < notifications.size - 1) {
-                                    focusedCardIndex++
-                                    focusedCardAction = 0
+                                if (focusedCardIndexState.intValue < notifications.size - 1) {
+                                    focusedCardIndexState.intValue++
+                                    focusedCardActionState.intValue = 0
                                 } else {
-                                    focusTarget = NotifFocusTarget.HOME_PILL
-                                    focusedCardAction = 0
+                                    focusTargetState.value = NotifFocusTarget.HOME_PILL
+                                    focusedCardActionState.intValue = 0
                                 }
                             }
                             NotifFocusTarget.HOME_PILL -> {
@@ -285,9 +290,9 @@ fun NotificationsScreen(
                     }
 
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (focusTarget == NotifFocusTarget.NOTIFICATION_CARD && focusedCardAction == 1) {
+                        if (focusTargetState.value == NotifFocusTarget.NOTIFICATION_CARD && focusedCardActionState.intValue == 1) {
                             // Step back from dismiss button to card body
-                            focusedCardAction = 0
+                            focusedCardActionState.intValue = 0
                         } else {
                             // DPAD_LEFT on the edge returns focus/navigates back to Home (page = 1)
                             onNavigateHome()
@@ -296,9 +301,9 @@ fun NotificationsScreen(
                     }
 
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (focusTarget == NotifFocusTarget.NOTIFICATION_CARD && focusedCardAction == 0) {
+                        if (focusTargetState.value == NotifFocusTarget.NOTIFICATION_CARD && focusedCardActionState.intValue == 0) {
                             // Step focus into the card's dismiss action button
-                            focusedCardAction = 1
+                            focusedCardActionState.intValue = 1
                         } else {
                             performBoundaryHaptic(context)
                         }
@@ -390,99 +395,20 @@ fun NotificationsScreen(
             // Top Action Item: Permission Request or Clear All Button
             if (!hasAccess) {
                 item(key = "permission_banner", contentType = "permission_banner") {
-                    val isFocused = focusTarget == NotifFocusTarget.TOP_ACTION
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .graphicsLayer { clip = false }
-                            .softGlowFocus(isSelected = isFocused, cornerRadius = cardRoundness)
-                            .mochibunCardBorder(
-                                cornerRadius = cardRoundness,
-                                borderColor = if (isFocused) palette.focusedCardBorder else palette.unfocusedCardBorder,
-                                borderWidth = 1.5.dp,
-                                allowCustomNineSlice = false
-                            )
-                            .clip(RoundedCornerShape(cardRoundness))
-                            .background(
-                                if (isFocused) {
-                                    Brush.horizontalGradient(
-                                        listOf(palette.focusedCardContainer, palette.focusedCardContainerEnd)
-                                    )
-                                } else {
-                                    SolidColor(palette.unfocusedCardBg)
-                                }
-                            )
-                            .clickable { launchNotificationListenerSettings(context) }
-                            .padding(14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "♡ Notification Access Needed ♡",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = palette.deepAccent
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Enable Mochibun's listener service to view and manage notifications here.",
-                                fontSize = 11.sp,
-                                color = palette.textColor.copy(alpha = 0.8f),
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (isFocused) palette.deepAccent else palette.container)
-                                    .border(1.dp, palette.outline, RoundedCornerShape(16.dp))
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = "Grant Access (✿◠‿◠)",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isFocused) Color.White else palette.textColor
-                                )
-                            }
-                        }
-                    }
+                    NotifPermissionBanner(
+                        palette = palette,
+                        cardRoundness = cardRoundness,
+                        focusTargetProvider = focusTargetProvider,
+                        onGrantAccess = { launchNotificationListenerSettings(context) }
+                    )
                 }
             } else if (notifications.isNotEmpty()) {
                 item(key = "clear_all_bar", contentType = "clear_all_bar") {
-                    val isFocused = focusTarget == NotifFocusTarget.TOP_ACTION
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 2.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .graphicsLayer { clip = false }
-                                .softGlowFocus(isSelected = isFocused, cornerRadius = 16.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    if (isFocused) palette.focusedCardContainer else palette.container
-                                )
-                                .border(
-                                    width = 1.5.dp,
-                                    color = if (isFocused) palette.focusedCardBorder else palette.outline,
-                                    shape = RoundedCornerShape(16.dp)
-                                )
-                                .clickable { NotificationTracker.cancelAllNotifications() }
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "✕ Clear All",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isFocused) palette.deepAccent else palette.textColor
-                            )
-                        }
-                    }
+                    NotifClearAllBar(
+                        palette = palette,
+                        focusTargetProvider = focusTargetProvider,
+                        onClearAll = { NotificationTracker.cancelAllNotifications() }
+                    )
                 }
             }
 
@@ -493,18 +419,15 @@ fun NotificationsScreen(
                     key = { _, item -> item.key },
                     contentType = { _, _ -> "notification_card" }
                 ) { index, item ->
-                    val isCardFocused = focusTarget == NotifFocusTarget.NOTIFICATION_CARD && focusedCardIndex == index
-                    val isDismissFocused = isCardFocused && focusedCardAction == 1
-                    val isBodyFocused = isCardFocused && focusedCardAction == 0
-
                     NotificationCard(
                         item = item,
+                        index = index,
                         palette = palette,
                         cardRoundness = cardRoundness,
                         borderStyle = activeBorderStyle,
-                        isCardFocused = isCardFocused,
-                        isBodyFocused = isBodyFocused,
-                        isDismissFocused = isDismissFocused,
+                        focusTargetProvider = focusTargetProvider,
+                        focusedCardIndexProvider = focusedCardIndexProvider,
+                        focusedCardActionProvider = focusedCardActionProvider,
                         onCardClick = { launchNotification(context, item) },
                         onDismissClick = { NotificationTracker.cancelNotification(item.key) }
                     )
@@ -562,11 +485,10 @@ fun NotificationsScreen(
 
         // "Back to Home" pill floating bottom-centre over the clouds, matching the Widgets page.
         // The list's 90dp bottom content padding keeps the last card clear of it.
-        KawaiiReturnHomePill(
-            isFocused = focusTarget == NotifFocusTarget.HOME_PILL,
-            onClick = onNavigateHome,
-            direction = HomePillDirection.LEFT,
-            animateAlways = isActivePage,
+        NotifReturnHomePill(
+            focusTargetProvider = focusTargetProvider,
+            isActivePage = isActivePage,
+            onNavigateHome = onNavigateHome,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp)
@@ -576,17 +498,160 @@ fun NotificationsScreen(
 }
 
 @Composable
+private fun NotifPermissionBanner(
+    palette: one.crinklecod.mochibun.ui.theme.MochibunThemePalette,
+    cardRoundness: Dp,
+    focusTargetProvider: () -> NotifFocusTarget,
+    onGrantAccess: () -> Unit
+) {
+    val isFocused by remember(focusTargetProvider) {
+        derivedStateOf { focusTargetProvider() == NotifFocusTarget.TOP_ACTION }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .softGlowFocus(isSelected = isFocused, cornerRadius = cardRoundness)
+            .mochibunCardBorder(
+                cornerRadius = cardRoundness,
+                borderColor = if (isFocused) palette.focusedCardBorder else palette.unfocusedCardBorder,
+                borderWidth = 1.5.dp,
+                allowCustomNineSlice = false
+            )
+            .clip(RoundedCornerShape(cardRoundness))
+            .background(
+                if (isFocused) {
+                    Brush.horizontalGradient(
+                        listOf(palette.focusedCardContainer, palette.focusedCardContainerEnd)
+                    )
+                } else {
+                    SolidColor(palette.unfocusedCardBg)
+                }
+            )
+            .clickable(onClick = onGrantAccess)
+            .padding(14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "♡ Notification Access Needed ♡",
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = palette.deepAccent
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Enable Mochibun's listener service to view and manage notifications here.",
+                fontSize = 11.sp,
+                color = palette.textColor.copy(alpha = 0.8f),
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isFocused) palette.deepAccent else palette.container)
+                    .border(1.dp, palette.outline, RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "Grant Access (✿◠‿◠)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isFocused) Color.White else palette.textColor
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotifClearAllBar(
+    palette: one.crinklecod.mochibun.ui.theme.MochibunThemePalette,
+    focusTargetProvider: () -> NotifFocusTarget,
+    onClearAll: () -> Unit
+) {
+    val isFocused by remember(focusTargetProvider) {
+        derivedStateOf { focusTargetProvider() == NotifFocusTarget.TOP_ACTION }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Box(
+            modifier = Modifier
+                .softGlowFocus(isSelected = isFocused, cornerRadius = 16.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    if (isFocused) palette.focusedCardContainer else palette.container
+                )
+                .border(
+                    width = 1.5.dp,
+                    color = if (isFocused) palette.focusedCardBorder else palette.outline,
+                    shape = RoundedCornerShape(16.dp)
+                )
+                .clickable(onClick = onClearAll)
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "✕ Clear All",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isFocused) palette.deepAccent else palette.textColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotifReturnHomePill(
+    focusTargetProvider: () -> NotifFocusTarget,
+    isActivePage: Boolean,
+    onNavigateHome: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isFocused by remember(focusTargetProvider) {
+        derivedStateOf { focusTargetProvider() == NotifFocusTarget.HOME_PILL }
+    }
+    KawaiiReturnHomePill(
+        isFocused = isFocused,
+        onClick = onNavigateHome,
+        direction = HomePillDirection.LEFT,
+        animateAlways = isActivePage,
+        modifier = modifier
+    )
+}
+
+@Composable
 private fun NotificationCard(
     item: MochibunNotificationItem,
+    index: Int,
     palette: one.crinklecod.mochibun.ui.theme.MochibunThemePalette,
     cardRoundness: Dp,
     borderStyle: CardBorderStyle = CardBorderStyle.SOLID,
-    isCardFocused: Boolean,
-    isBodyFocused: Boolean,
-    isDismissFocused: Boolean,
+    focusTargetProvider: () -> NotifFocusTarget,
+    focusedCardIndexProvider: () -> Int,
+    focusedCardActionProvider: () -> Int,
     onCardClick: () -> Unit,
     onDismissClick: () -> Unit
 ) {
+    val isCardFocused by remember(index, focusTargetProvider, focusedCardIndexProvider) {
+        derivedStateOf {
+            focusTargetProvider() == NotifFocusTarget.NOTIFICATION_CARD && focusedCardIndexProvider() == index
+        }
+    }
+    val isDismissFocused by remember(index, focusTargetProvider, focusedCardIndexProvider, focusedCardActionProvider) {
+        derivedStateOf {
+            focusTargetProvider() == NotifFocusTarget.NOTIFICATION_CARD &&
+                focusedCardIndexProvider() == index &&
+                focusedCardActionProvider() == 1
+        }
+    }
+    val isBodyFocused = isCardFocused && !isDismissFocused
+
     // NotificationTracker pre-decodes icons off the main thread (appIconBitmap) and never ships a raw
     // Drawable, so there is no composition-time decode fallback here.
     val iconBitmap = item.appIconBitmap
@@ -604,9 +669,7 @@ private fun NotificationCard(
             .fillMaxWidth()
             .then(
                 if (isBodyFocused) {
-                    Modifier
-                        .graphicsLayer { clip = false }
-                        .softGlowFocus(isSelected = true, cornerRadius = cardRoundness)
+                    Modifier.softGlowFocus(isSelected = true, cornerRadius = cardRoundness)
                 } else {
                     Modifier
                 }

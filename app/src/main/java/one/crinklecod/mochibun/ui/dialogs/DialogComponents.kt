@@ -417,28 +417,47 @@ fun KawaiiDialogPillButton(
  * FilterQuality.None is strictly required here: on the AT-M120's 480x800 display, default bilinear
  * filtering causes muddy interpolation artifacts along 1-bit pixel art edges.
  */
+private val bowCacheLock = Any()
+
+@Volatile
 private var cachedBowBitmap: ImageBitmap? = null
 
 @Composable
 fun rememberBowBitmap(): ImageBitmap {
-    val context = LocalContext.current
-    return remember {
-        cachedBowBitmap ?: run {
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeResource(context.resources, R.drawable.bow, boundsOpts)
-            val sampleOpts = BitmapFactory.Options().apply {
-                inSampleSize = (boundsOpts.outWidth / 128).coerceAtLeast(1)
+    val appContext = LocalContext.current.applicationContext
+    return remember(appContext) {
+        cachedBowBitmap ?: synchronized(bowCacheLock) {
+            cachedBowBitmap ?: run {
+                val boundsOpts = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                    inScaled = false
+                }
+                BitmapFactory.decodeResource(appContext.resources, R.drawable.bow, boundsOpts)
+                var sample = 1
+                if (boundsOpts.outWidth > 50 || boundsOpts.outHeight > 50) {
+                    while (boundsOpts.outWidth / (sample * 2) >= 50 &&
+                        boundsOpts.outHeight / (sample * 2) >= 50
+                    ) {
+                        sample *= 2
+                    }
+                }
+                val sampleOpts = BitmapFactory.Options().apply {
+                    inScaled = false
+                    inSampleSize = sample
+                }
+                BitmapFactory.decodeResource(appContext.resources, R.drawable.bow, sampleOpts)
+                    .asImageBitmap()
+                    .also { cachedBowBitmap = it }
             }
-            BitmapFactory.decodeResource(context.resources, R.drawable.bow, sampleOpts)
-                .asImageBitmap()
-                .also { cachedBowBitmap = it }
         }
     }
 }
 
 /** Drops cached dialog icon, corner stamp, and bow bitmaps on critical memory trim; re-decodes on demand. */
 fun clearDialogBitmapCaches() {
-    cachedBowBitmap = null
+    synchronized(bowCacheLock) {
+        cachedBowBitmap = null
+    }
     clearDocomoAtlasCache()
     clearCornerDecoStampCache()
 }

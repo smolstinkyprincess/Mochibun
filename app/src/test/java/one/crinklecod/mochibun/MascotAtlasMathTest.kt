@@ -143,4 +143,30 @@ class MascotAtlasMathTest {
         assertFalse(layout.fitsIn(192, 383)) // last row cut off
         assertFalse(MascotAtlasLayout.uniform(0, 48, 4).fitsIn(192, 384))
     }
+
+    @Test
+    fun computeSampleSize_capsCustomFramesAt128Px() {
+        assertEquals(1, MascotSpriteStore.computeSampleSize(64, 64))
+        assertEquals(1, MascotSpriteStore.computeSampleSize(128, 128))
+        assertEquals(2, MascotSpriteStore.computeSampleSize(256, 256))
+        assertEquals(4, MascotSpriteStore.computeSampleSize(512, 512))
+        assertEquals(2, MascotSpriteStore.computeSampleSize(128, 256))
+    }
+
+    @Test
+    fun rowFrameRect_andReactionFrameIndex_matchSingleRowStrip() {
+        val f0 = MascotAtlasMath.rowFrameRect(128, 128, 4, 0)
+        val f3 = MascotAtlasMath.rowFrameRect(128, 128, 4, 3)
+        val fWrap = MascotAtlasMath.rowFrameRect(128, 128, 4, 5)
+        assertEquals(IntOffset(0, 0), f0.srcOffset)
+        assertEquals(IntOffset(384, 0), f3.srcOffset)
+        assertEquals(IntOffset(128, 0), fWrap.srcOffset)
+        assertEquals(IntSize(128, 128), f0.srcSize)
+
+        val start = 10
+        assertEquals(0, MascotAtlasMath.reactionFrameIndex(4, start, start))
+        assertEquals(3, MascotAtlasMath.reactionFrameIndex(4, start, start + 7))
+        assertEquals(null, MascotAtlasMath.reactionFrameIndex(4, start, start + 8))
+        assertEquals(0, MascotAtlasMath.reactionFrameIndex(4, start, start + 5, staticFrames = true))
+    }
 }

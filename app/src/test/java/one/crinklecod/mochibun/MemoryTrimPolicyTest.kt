@@ -12,38 +12,47 @@ import org.junit.Test
 class MemoryTrimPolicyTest {
 
     @Test
-    fun runningPressureBelowCriticalKeepsEverything() {
+    fun runningPressureBelowCriticalKeepsEverythingWhileVisible() {
         assertEquals(MemoryTrimTier.NONE, memoryTrimTier(launcherVisible = true, level = ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
         assertEquals(MemoryTrimTier.NONE, memoryTrimTier(launcherVisible = true, level = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        assertEquals(MemoryTrimTier.NONE, memoryTrimTier(launcherVisible = false, level = ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
     }
 
     @Test
-    fun uiHiddenOnlyDropsPickerThumbnails() {
-        // Fires on every app launch from the launcher, so it must never release the drawer
+    fun uiHiddenAndRunningLowWhileHiddenTriggerUiHiddenTier() {
+        assertEquals(MemoryTrimTier.UI_HIDDEN, memoryTrimTier(launcherVisible = false, level = ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertEquals(MemoryTrimTier.UI_HIDDEN, memoryTrimTier(launcherVisible = false, level = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        // If UI_HIDDEN or RUNNING_CRITICAL fires while Home is visible, keep Home bitmaps intact
         assertEquals(MemoryTrimTier.PICKER, memoryTrimTier(launcherVisible = true, level = ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
         assertEquals(MemoryTrimTier.PICKER, memoryTrimTier(launcherVisible = true, level = ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
     }
 
     @Test
-    fun backgroundLevelsDropMetadata() {
+    fun backgroundLevelsDropNonVisibleCaches() {
         assertEquals(MemoryTrimTier.BACKGROUND, memoryTrimTier(launcherVisible = true, level = ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
         assertEquals(MemoryTrimTier.BACKGROUND, memoryTrimTier(launcherVisible = true, level = ComponentCallbacks2.TRIM_MEMORY_MODERATE))
+        assertTrue(MemoryTrimTier.BACKGROUND >= MemoryTrimTier.UI_HIDDEN)
     }
 
     @Test
     fun criticalReleasesTheDrawerOnlyWhenTheLauncherIsHidden() {
-        // A process kept up by its foreground service never sees background levels; RUNNING_CRITICAL is its real signal
+        // A process kept up by its IME / foreground service rarely sees background levels;
+        // RUNNING_CRITICAL while hidden is its real signal to release the drawer and stopped tree.
         assertEquals(MemoryTrimTier.RELEASE_DRAWER,
             memoryTrimTier(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, launcherVisible = false))
         assertEquals(MemoryTrimTier.PICKER,
             memoryTrimTier(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, launcherVisible = true))
-        assertEquals(MemoryTrimTier.NONE,
+        assertEquals(MemoryTrimTier.UI_HIDDEN,
             memoryTrimTier(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, launcherVisible = false))
     }
 
     @Test
     fun completeReleasesTheDrawer() {
         assertEquals(MemoryTrimTier.RELEASE_DRAWER, memoryTrimTier(launcherVisible = true, level = ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
+        assertTrue(MemoryTrimTier.NONE < MemoryTrimTier.PICKER)
+        assertTrue(MemoryTrimTier.PICKER < MemoryTrimTier.UI_HIDDEN)
+        assertTrue(MemoryTrimTier.UI_HIDDEN < MemoryTrimTier.BACKGROUND)
+        assertTrue(MemoryTrimTier.BACKGROUND < MemoryTrimTier.RELEASE_DRAWER)
     }
 
     @Test

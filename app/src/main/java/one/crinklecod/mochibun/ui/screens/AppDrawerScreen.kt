@@ -172,13 +172,16 @@ fun AppDrawerCard(
                     .border(1.dp, squircleTint.border, DrawerSquircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                // FilterQuality.None avoids bilinear blurring on low-resolution / pixel icons at 480x800
-                Image(
-                    bitmap = app.imageBitmap,
-                    contentDescription = app.name,
-                    filterQuality = FilterQuality.None,
-                    modifier = Modifier.size(28.dp)
-                )
+                val icon = rememberAppIcon(app)
+                if (icon != null) {
+                    // FilterQuality.None avoids bilinear blurring on low-resolution / pixel icons at 480x800
+                    Image(
+                        bitmap = icon,
+                        contentDescription = app.name,
+                        filterQuality = FilterQuality.None,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.width(14.dp))
@@ -229,8 +232,8 @@ private fun AlphabetRailItem(
     ) {
         Text(
             text = letterStr,
-            fontSize = 12.5.sp,
-            lineHeight = 12.5.sp,
+            fontSize = 12.sp,
+            lineHeight = 12.sp,
             style = LocalTextStyle.current.copy(
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),

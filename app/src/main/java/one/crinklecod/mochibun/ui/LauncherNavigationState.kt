@@ -46,7 +46,10 @@ import one.crinklecod.mochibun.service.InputArbiter
 @Stable
 internal class LauncherNavigationState(
     /** Active pages: 0 = Widgets, 1 = Home, 2 = Notifications */
-    val pagerState: PagerState
+    val pagerState: PagerState,
+    initialSelectedFavoriteIndex: Int = 0,
+    initialSavedFavoriteIndexOnHome: Int = 0,
+    initialHomeFocusArea: Int = 0
 ) {
     val activeModalState: MutableState<ActiveModal?> = mutableStateOf(null)
     var activeModal by activeModalState
@@ -60,10 +63,10 @@ internal class LauncherNavigationState(
     val pendingTargetPageState: MutableState<Int?> = mutableStateOf(null)
     var pendingTargetPage by pendingTargetPageState
 
-    val selectedFavoriteIndexState: MutableIntState = mutableIntStateOf(0)
+    val selectedFavoriteIndexState: MutableIntState = mutableIntStateOf(initialSelectedFavoriteIndex)
     var selectedFavoriteIndex by selectedFavoriteIndexState
 
-    val savedFavoriteIndexOnHomeState: MutableIntState = mutableIntStateOf(0)
+    val savedFavoriteIndexOnHomeState: MutableIntState = mutableIntStateOf(initialSavedFavoriteIndexOnHome)
     var savedFavoriteIndexOnHome by savedFavoriteIndexOnHomeState
 
     val selectedDrawerIndexState: MutableIntState = mutableIntStateOf(0)
@@ -76,7 +79,7 @@ internal class LauncherNavigationState(
     var drawerRailHoveredLetter by drawerRailHoveredLetterState
 
     /** Home focus area: 0 = FavoritesCard row, 1 = StatusCard (launcher options / page switcher) */
-    val homeFocusAreaState: MutableIntState = mutableIntStateOf(0)
+    val homeFocusAreaState: MutableIntState = mutableIntStateOf(initialHomeFocusArea)
     var homeFocusArea by homeFocusAreaState
 
     /** 0 = center not pressed, 1 = pressed, 2 = held long (menu already opened) */
@@ -169,9 +172,19 @@ internal class LauncherNavigationState(
 }
 
 @Composable
-internal fun rememberLauncherNavigationState(): LauncherNavigationState {
-    val pagerState = rememberPagerState(initialPage = 1) { 3 }
-    return remember(pagerState) { LauncherNavigationState(pagerState) }
+internal fun rememberLauncherNavigationState(
+    launcherVm: LauncherViewModel? = null
+): LauncherNavigationState {
+    val initialPage = (launcherVm?.savedPagerPage ?: 1).coerceIn(0, 2)
+    val pagerState = rememberPagerState(initialPage = initialPage) { 3 }
+    return remember(pagerState, launcherVm) {
+        LauncherNavigationState(
+            pagerState = pagerState,
+            initialSelectedFavoriteIndex = launcherVm?.savedSelectedFavoriteIndex ?: 0,
+            initialSavedFavoriteIndexOnHome = launcherVm?.savedFavoriteIndexOnHome ?: 0,
+            initialHomeFocusArea = launcherVm?.savedHomeFocusArea ?: 0
+        )
+    }
 }
 
 /**
@@ -307,93 +320,105 @@ internal fun LauncherKeyEventInterceptorEffect(
 /**
  * Back arbiter: the unified modal back handler, then the side-page "return to Home" handler.
  * Registration order matters (the later handler wins while both are enabled), so keep this order.
+ *
+ * Each BackHandler's `enabled` boolean is derived via [derivedStateOf] so Home Up/Down focus ticks
+ * and mid-swipe pager progress never recompose this composable unless an enabled flag flips.
  */
-@NonSkippableComposable
 @Composable
 internal fun LauncherBackHandlers(
     nav: LauncherNavigationState,
     launcherVm: LauncherViewModel,
-    favoriteItems: List<FavoriteSlotItem>,
-    isSidePageActive: Boolean,
-    anyModalOpen: Boolean,
     scope: CoroutineScope,
     onClosePetPill: () -> Unit,
     onConsumeIncomingBundleUri: () -> Unit
 ) {
-    var activeModal by nav.activeModalState
-    var selectedFavoriteIndex by nav.selectedFavoriteIndexState
-    var savedFavoriteIndexOnHome by nav.savedFavoriteIndexOnHomeState
-    var homeFocusArea by nav.homeFocusAreaState
-    var poundKeyState by nav.poundKeyPressState
-    var pendingTargetPage by nav.pendingTargetPageState
-    val drawerOpen by nav.drawerOpenState
-    val pagerState = nav.pagerState
+    val modalOpen by remember(nav) {
+        derivedStateOf { nav.activeModal != null }
+    }
+    val petPillBackEnabled by remember(nav) {
+        derivedStateOf {
+            nav.isPetPillOpen && nav.isHomeScreenActive && nav.homeFocusArea == HOME_FOCUS_MASCOT
+        }
+    }
+    val sidePageBackEnabled by remember(nav) {
+        derivedStateOf {
+            nav.isSidePageActive || (
+                !nav.drawerOpen &&
+                    !nav.anyModalOpen &&
+                    (
+                        nav.pagerState.currentPage != 1 ||
+                            nav.pagerState.targetPage != 1 ||
+                            (nav.pendingTargetPage != null && nav.pendingTargetPage != 1)
+                        )
+                )
+        }
+    }
 
     // Lets MainActivity route hook-delivered BACK (which skips the dialog window) to these handlers
-    val modalOpen = activeModal != null
     DisposableEffect(modalOpen) {
         MainActivity.isLauncherModalOpen = modalOpen
         onDispose { MainActivity.isLauncherModalOpen = false }
     }
 
     // Unified modal back handler
-    BackHandler(enabled = activeModal != null) {
-        when (val modal = activeModal) {
+    BackHandler(enabled = modalOpen) {
+        val favoriteItems = launcherVm.favoriteItems
+        when (val modal = nav.activeModal) {
             is ActiveModal.FolderView -> {
                 val itemIdx = favoriteItems.indexOfFirst {
                     it is FavoriteSlotItem.Folder && it.folder.id == modal.folderId
                 }
                 if (itemIdx != -1) {
-                    selectedFavoriteIndex = itemIdx
-                    savedFavoriteIndexOnHome = itemIdx
-                    homeFocusArea = 0
+                    nav.selectedFavoriteIndex = itemIdx
+                    nav.savedFavoriteIndexOnHome = itemIdx
+                    nav.homeFocusArea = 0
                 }
-                activeModal = null
+                nav.activeModal = null
             }
             is ActiveModal.FolderAction -> {
                 val itemIdx = favoriteItems.indexOfFirst {
                     it is FavoriteSlotItem.Folder && it.folder.id == modal.folder.id
                 }
                 if (itemIdx != -1) {
-                    selectedFavoriteIndex = itemIdx
-                    savedFavoriteIndexOnHome = itemIdx
-                    homeFocusArea = 0
+                    nav.selectedFavoriteIndex = itemIdx
+                    nav.savedFavoriteIndexOnHome = itemIdx
+                    nav.homeFocusArea = 0
                 }
-                activeModal = null
+                nav.activeModal = null
             }
             is ActiveModal.IconPicker -> {
                 launcherVm.clearKawaiiIconNames()
                 if (modal.targetFolder != null) {
-                    activeModal = ActiveModal.FolderAction(modal.targetFolder)
+                    nav.activeModal = ActiveModal.FolderAction(modal.targetFolder)
                 } else if (modal.targetApp != null) {
-                    activeModal = ActiveModal.AppAction(modal.targetApp)
+                    nav.activeModal = ActiveModal.AppAction(modal.targetApp)
                 } else {
-                    activeModal = null
+                    nav.activeModal = null
                 }
             }
             is ActiveModal.IncomingBundlePreview -> {
                 try {
                     modal.preview.wallpaperPreview?.recycle()
                 } catch (_: Exception) {}
-                activeModal = null
+                nav.activeModal = null
                 onConsumeIncomingBundleUri()
             }
             else -> {
-                activeModal = null
+                nav.activeModal = null
             }
         }
     }
 
     // Dismiss the pet pill on gesture Back only when it currently owns focus on Mochibunny
-    BackHandler(enabled = nav.isPetPillOpen && nav.isHomeScreenActive && homeFocusArea == HOME_FOCUS_MASCOT) {
+    BackHandler(enabled = petPillBackEnabled) {
         onClosePetPill()
     }
 
     // Return to Home page from side pages
-    BackHandler(enabled = isSidePageActive || (!drawerOpen && !anyModalOpen && (pagerState.currentPage != 1 || pagerState.targetPage != 1 || (pendingTargetPage != null && pendingTargetPage != 1)))) {
-        pendingTargetPage = 1
+    BackHandler(enabled = sidePageBackEnabled) {
+        nav.pendingTargetPage = 1
         scope.launch {
-            pagerState.animateScrollToPage(1)
+            nav.pagerState.animateScrollToPage(1)
         }
     }
 }

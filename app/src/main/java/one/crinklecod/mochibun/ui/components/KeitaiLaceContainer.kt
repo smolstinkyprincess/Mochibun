@@ -105,7 +105,6 @@ fun KeitaiLaceContainer(
             Modifier.background(containerColor, cardShape)
         }
         modifier
-            .graphicsLayer { clip = false }
             .then(bgModifier)
             .mochibunCardBorder(
                 cornerRadius = cardCornerRadius,
@@ -115,7 +114,6 @@ fun KeitaiLaceContainer(
             )
     } else {
         modifier
-            .graphicsLayer { clip = false }
             .drawWithCache {
                 val rimStroke = 0.8.dp.toPx()
                 val pearlStroke = 0.85.dp.toPx()
@@ -324,8 +322,7 @@ fun KeitaiLaceContainer(
         CompositionLocalProvider(LocalContentColor provides contentColorFor(containerColor)) {
             Box(
                 modifier = Modifier
-                    .padding(contentPadding)
-                    .graphicsLayer { clip = false },
+                    .padding(contentPadding),
                 content = content
             )
         }

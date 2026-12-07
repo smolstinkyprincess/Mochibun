@@ -300,7 +300,7 @@ fun IconPackSelectionDialog(
                                             text = pack.label,
                                             fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
                                             color = if (isFocused || isSelected) theme.fgTextColor else theme.cardTextColor,
-                                            fontSize = 13.5.sp,
+                                            fontSize = 14.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -308,7 +308,7 @@ fun IconPackSelectionDialog(
                                         Text(
                                             text = if (pack.isDefault) "Default launcher icons" else pack.packageName,
                                             color = theme.cardTextColor.copy(alpha = 0.75f),
-                                            fontSize = 10.5.sp,
+                                            fontSize = 11.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

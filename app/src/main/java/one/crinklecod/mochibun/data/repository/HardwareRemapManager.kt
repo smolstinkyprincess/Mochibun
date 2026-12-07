@@ -65,8 +65,9 @@ object HardwareRemapManager {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
-    // In-memory mapping of Android KeyCode -> Action Configuration
-    private val activeMappings = mutableMapOf<Int, ButtonActionConfig>()
+    // In-memory snapshot of Android KeyCode -> Action Configuration (published atomically from IO)
+    @Volatile
+    private var activeMappings: Map<Int, ButtonActionConfig> = emptyMap()
 
     // State tracking for double-tap and long-press per keycode
     private var lastTapTime = 0L
@@ -75,12 +76,13 @@ object HardwareRemapManager {
     private var pendingLongPressRunnable: Runnable? = null
     private var longPressFired = false
 
+    @Volatile
     private var isInitialized = false
     private var appContextRef: Context? = null
 
     // Held as a strong field because SharedPreferences stores listeners in a WeakHashMap
     private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        appContextRef?.let(::reloadActiveConfig)
+        appContextRef?.let { ctx -> scope.launch { reloadActiveConfig(ctx) } }
     }
 
     private val hardwareKeyReceiver = object : android.content.BroadcastReceiver() {
@@ -104,8 +106,6 @@ object HardwareRemapManager {
         isInitialized = true
         val appContext = context.applicationContext
         appContextRef = appContext
-        reloadActiveConfig(appContext)
-        getPrefs(appContext).registerOnSharedPreferenceChangeListener(prefChangeListener)
         val filter = android.content.IntentFilter(MochibunSystemActions.ACTION_HARDWARE_KEY_TRIGGER)
         androidx.core.content.ContextCompat.registerReceiver(
             appContext,
@@ -115,16 +115,22 @@ object HardwareRemapManager {
             null,
             androidx.core.content.ContextCompat.RECEIVER_EXPORTED
         )
+        // Load all PhysicalKey + arbitrary key preferences off the main thread so cold launch
+        // avoids blocking on SharedPreferences XML parsing and full-table iteration.
+        scope.launch {
+            reloadActiveConfig(appContext)
+            getPrefs(appContext).registerOnSharedPreferenceChangeListener(prefChangeListener)
+        }
     }
 
     fun reloadActiveConfig(context: Context) {
-        activeMappings.clear()
+        val rebuilt = HashMap<Int, ButtonActionConfig>()
         for (key in PhysicalKey.entries) {
             val config = getButtonActionConfig(context, key)
             if (config.hasAnyAction()) {
-                activeMappings[key.defaultKeyCode] = config
+                rebuilt[key.defaultKeyCode] = config
                 if (key == PhysicalKey.KEY_ENTER) {
-                    activeMappings[KeyEvent.KEYCODE_DPAD_CENTER] = config
+                    rebuilt[KeyEvent.KEYCODE_DPAD_CENTER] = config
                 }
             }
         }
@@ -132,14 +138,15 @@ object HardwareRemapManager {
             val isNumericDigit = kc in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9
             val hasTapOverride = config.singlePressAction !is ActionType.None || config.doublePressAction !is ActionType.None
             if (!isNumericDigit || hasTapOverride) {
-                activeMappings[kc] = config
+                rebuilt[kc] = config
             }
         }
         // Always ensure APP_SWITCH has a valid default mapping if not present
-        if (!activeMappings.containsKey(KeyEvent.KEYCODE_APP_SWITCH)) {
+        if (!rebuilt.containsKey(KeyEvent.KEYCODE_APP_SWITCH)) {
             val appSwitchConfig = getButtonActionConfig(context, PhysicalKey.APP_SWITCH)
-            activeMappings[KeyEvent.KEYCODE_APP_SWITCH] = appSwitchConfig
+            rebuilt[KeyEvent.KEYCODE_APP_SWITCH] = appSwitchConfig
         }
+        activeMappings = rebuilt
     }
 
     /**

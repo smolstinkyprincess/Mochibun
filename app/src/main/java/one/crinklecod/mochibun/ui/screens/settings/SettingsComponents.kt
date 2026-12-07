@@ -470,7 +470,7 @@ fun SettingsNavigationRow(
                 Text(
                     text = subtitle,
                     color = ActiveTheme.textPrimary.copy(alpha = 0.65f),
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                     modifier = Modifier.settingsMarquee(focused)
@@ -541,7 +541,7 @@ fun SettingsToggleRow(
                 Text(
                     text = subtitle,
                     color = ActiveTheme.textPrimary.copy(alpha = 0.65f),
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                     modifier = Modifier.settingsMarquee(focused)
@@ -588,7 +588,7 @@ fun SettingsTogglePill(
         Text(
             text = switchText,
             color = switchTextColor,
-            fontSize = 10.5.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
@@ -641,7 +641,7 @@ fun SettingsStepperRow(
                 Text(
                     text = subtitle,
                     color = ActiveTheme.textPrimary.copy(alpha = 0.65f),
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                     modifier = Modifier.settingsMarquee(focused)
@@ -695,7 +695,7 @@ fun SettingsStepperRow(
                 Text(
                     text = valueDisplay,
                     color = ActiveTheme.accentDeep,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
@@ -766,7 +766,7 @@ fun SettingsTextInputRow(
                 Text(
                     text = subtitle,
                     color = ActiveTheme.textPrimary.copy(alpha = 0.65f),
-                    fontSize = 10.5.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
                     modifier = Modifier.settingsMarquee(focused)
@@ -797,7 +797,7 @@ fun SettingsTextInputRow(
                 Text(
                     text = value.ifBlank { "Not set" },
                     color = ActiveTheme.accentDeep,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
@@ -843,7 +843,7 @@ fun SettingsInfoRow(
         Text(
             text = value,
             color = ActiveTheme.accentDeep,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Clip,

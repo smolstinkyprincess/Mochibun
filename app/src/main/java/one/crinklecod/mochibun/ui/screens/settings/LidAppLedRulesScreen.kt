@@ -41,7 +41,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -63,6 +62,7 @@ import one.crinklecod.mochibun.data.model.lidHexToArgb
 import one.crinklecod.mochibun.data.model.normalizeLidHex
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.ui.components.MochibunSectionHeader
+import one.crinklecod.mochibun.ui.components.rememberAppIcon
 import one.crinklecod.mochibun.ui.components.softGlowFocus
 import one.crinklecod.mochibun.ui.dialogs.KawaiiDialogItem
 import one.crinklecod.mochibun.ui.dialogs.KeitaiLaceDialogWithClose
@@ -75,7 +75,7 @@ import one.crinklecod.mochibun.ui.theme.ActiveTheme
 
 /** One row: an installed app, or a package that still has a rule but is no longer installed. */
 @Immutable
-private data class RuleTarget(val packageName: String, val label: String, val icon: ImageBitmap?)
+private data class RuleTarget(val packageName: String, val label: String, val app: LauncherApp?)
 
 /**
  * Per-App LED Rules (Lid LED Studio → "Per-App LED Rules"): every launchable app with its rule
@@ -99,7 +99,7 @@ internal fun LidAppLedRulesScreen(
         val installed = apps.filterNot { it.isJ2meGame }
             .distinctBy { it.packageName }
             .sortedBy { it.lowercaseName }
-            .map { RuleTarget(it.packageName, it.name, it.imageBitmap) }
+            .map { RuleTarget(it.packageName, it.name, it) }
         val installedPkgs = installed.mapTo(HashSet()) { it.packageName }
         installed + rules.keys.filter { it !in installedPkgs }.sorted().map { RuleTarget(it, it, null) }
     }
@@ -252,8 +252,16 @@ private fun AppRuleRow(
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
-        if (target.icon != null) {
-            Image(bitmap = target.icon, contentDescription = null, modifier = Modifier.size(26.dp))
+        val icon = target.app?.let { rememberAppIcon(it) }
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = null,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+                modifier = Modifier.size(26.dp)
+            )
+        } else if (target.app != null) {
+            Spacer(Modifier.size(26.dp))
         } else {
             Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
                 Text("?", color = ActiveTheme.accentDeep, fontSize = 13.sp)

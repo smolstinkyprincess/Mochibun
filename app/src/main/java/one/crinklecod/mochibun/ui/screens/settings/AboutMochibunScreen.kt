@@ -282,7 +282,7 @@ internal fun AboutMochibunScreen(
                                 Text(
                                     text = "Home sweet home! Running on native M120 hardware ✦",
                                     color = ActiveTheme.accentDeep,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }

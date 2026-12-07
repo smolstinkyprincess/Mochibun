@@ -126,7 +126,7 @@ class MochibunImeService : InputMethodService() {
     private var learnNewWordsEnabled = PreferencesManager.DEFAULT_IME_T9_LEARN_NEW_WORDS
     private var predictiveAllowedForField by mutableStateOf(false)
     private var engineReadyState by mutableStateOf(false)
-    private var requestedDictId = PreferencesManager.DEFAULT_IME_T9_DICTIONARY_LANG
+    private var requestedDictId: String? = null
     private var loadedLearnedEpoch = PreferencesManager.DEFAULT_IME_T9_LEARNED_EPOCH
     private var lastLoadedOrFlushedLearnedJson = PreferencesManager.DEFAULT_IME_T9_LEARNED_WORDS
     private var lastLoadedOrFlushedUserWordsJson = PreferencesManager.DEFAULT_IME_T9_USER_WORDS
@@ -218,10 +218,26 @@ class MochibunImeService : InputMethodService() {
         refreshTheme()
         PreferencesManager.getPrefs(this).registerOnSharedPreferenceChangeListener(themePrefListener)
         reloadLearnedDataFromPrefs()
-        loadDictionaryAsync(PreferencesManager.getImeT9DictionaryLang(this))
+        // T9 dictionary loading is deferred until onStartInputView / '*' actually enters predictive
+        // T9 mode, keeping IME cold-bind and non-T9 users off the ~30k-word table.
         // As the default keyboard we may read the clipboard in the background (Android 10+),
         // so this is where copies from other apps reach the Clips & Snippets wheel.
         ClipboardRingRepository.register(this)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val shouldReleaseT9 = !isInputViewShown && (
+            level >= TRIM_MEMORY_BACKGROUND ||
+                level == TRIM_MEMORY_RUNNING_CRITICAL
+            )
+        if (shouldReleaseT9 && (dictionaryEngine.ready || requestedDictId != null)) {
+            flushLearnedWordsIfDirty()
+            dictionaryEngine.releaseForMemory()
+            requestedDictId = null
+            engineReadyState = false
+        }
     }
 
     override fun onDestroy() {
@@ -453,13 +469,6 @@ class MochibunImeService : InputMethodService() {
                 lastLoadedOrFlushedUserWordsJson = savedUserWordsJson
             }
         }
-        val desiredDictId = PreferencesManager.getImeT9DictionaryLang(this)
-        if (desiredDictId != requestedDictId || (!dictionaryEngine.ready && engineReadyState)) {
-            flushLearnedWordsIfDirty()
-            loadDictionaryAsync(desiredDictId)
-        } else {
-            engineReadyState = dictionaryEngine.ready
-        }
         isNumericField = when ((info?.inputType ?: 0) and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME -> true
             else -> false
@@ -479,6 +488,7 @@ class MochibunImeService : InputMethodService() {
             if (inputMode == TextInputMode.T9) inputMode = TextInputMode.MULTITAP
             if (lastTextMode == TextInputMode.T9) lastTextMode = TextInputMode.MULTITAP
         }
+        ensureDictionaryLoadedForPredictiveMode()
         refreshAutoCap()
         if (hasTextEditor()) InputArbiter.updateInputActive(this, true)
     }
@@ -997,6 +1007,23 @@ class MochibunImeService : InputMethodService() {
         nullEditorEngaged = isNullEditor() || nullEditorEngaged
     )
 
+    private fun ensureDictionaryLoadedForPredictiveMode() {
+        if (!predictiveEnabled || !predictiveAllowedForField || inputMode != TextInputMode.T9) {
+            engineReadyState = dictionaryEngine.ready && requestedDictId != null
+            return
+        }
+        val desiredDictId = PreferencesManager.getImeT9DictionaryLang(this)
+        if (!dictionaryEngine.ready ||
+            desiredDictId != requestedDictId ||
+            dictionaryEngine.activeDictionaryId != desiredDictId
+        ) {
+            flushLearnedWordsIfDirty()
+            loadDictionaryAsync(desiredDictId)
+        } else {
+            engineReadyState = true
+        }
+    }
+
     private fun loadDictionaryAsync(dictId: String) {
         requestedDictId = dictId
         engineReadyState = dictionaryEngine.ready && dictionaryEngine.activeDictionaryId == dictId
@@ -1128,6 +1155,9 @@ class MochibunImeService : InputMethodService() {
         lastTextMode = next.lastTextMode
         if (allowed) {
             PreferencesManager.setImeLastMode(this, persistedImeModeId(next.mode))
+            if (next.mode == TextInputMode.T9) {
+                ensureDictionaryLoadedForPredictiveMode()
+            }
         }
     }
 
@@ -1148,6 +1178,9 @@ class MochibunImeService : InputMethodService() {
         shiftMode = next.shift
         lastTextMode = next.lastTextMode
         autoCapSuppressed = next.shift == ShiftMode.LOWER
+        if (allowed && next.mode == TextInputMode.T9) {
+            ensureDictionaryLoadedForPredictiveMode()
+        }
 
         if (t9Active() && !predictiveInput.isEmpty) {
             predictiveInput.setCapitalizeFirst(next.shift == ShiftMode.ONCE)

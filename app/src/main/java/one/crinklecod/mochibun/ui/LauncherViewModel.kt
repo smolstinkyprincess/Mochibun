@@ -42,6 +42,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         addCategory(Intent.CATEGORY_LAUNCHER)
     }
 
+    // ── Saved Navigation Position & Event Watermarks ──────────────────────────
+    // Survive stopped ComposeView disposal under critical background memory pressure so
+    // returning Home restores the exact page / focus spot without replaying stale intents.
+    var savedPagerPage: Int = 1
+    var savedSelectedFavoriteIndex: Int = 0
+    var savedFavoriteIndexOnHome: Int = 0
+    var savedHomeFocusArea: Int = 0
+
+    var handledAppListRefreshCount: Int = -1
+    var handledSettingsRequestCount: Int = 0
+    var handledQuickMemoRequestCount: Int = 0
+    var handledHomePressCount: Int = 0
+    var handledLidClosedCount: Int = 0
+    var handledScreenOffResetCount: Int = 0
+    var handledUnlockCount: Int = 0
+    var handledLidOpenCount: Int = 0
+    var handledCloseSeq: Int = 0
+    var initialCloseSeqCaptured: Int? = null
+    var handledWakeSeq: Int? = null
+    var handledOpenActionSeq: Int = 0
+
     // ── Installed & Visible Apps ──────────────────────────────────────────────
     var apps by mutableStateOf<List<LauncherApp>>(emptyList())
         private set
@@ -273,9 +294,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val needInstallTime = sortMode == AppDrawerSortMode.NEWEST
         viewModelScope.launch {
             val prefs = PreferencesManager.getPrefs(context)
+            val favSet = favoritePackages.filter { it !in hiddenPackages }.toSet()
 
-            // Fast favorites loader for instant home screen render
-            if (apps.isEmpty() && favoritePackages.isNotEmpty()) {
+            // Fast favorites loader: pre-warms only home favorite icons (with prepareToDraw) for
+            // instant first-frame Home render without decoding or uploading the rest of the drawer.
+            if (apps.isEmpty() && favSet.isNotEmpty()) {
                 val fastFavs = withContext(Dispatchers.IO) {
                     IconPackManager.getActiveParsedPack(context)
                     favoritePackages
@@ -290,37 +313,50 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                 context = context,
                                 preferences = prefs,
                                 resolveInfo = resolveInfo,
-                                includeInstallTime = false
+                                includeInstallTime = false,
+                                prepareToDraw = true
                             )
                         }
                 }
                 earlyFavoriteApps = fastFavs
             }
 
-            // Full app drawer list query + optional SAF J2ME games (+ launch counts for MOST_USED)
+            // Full app drawer metadata query + optional SAF J2ME games (+ launch counts for MOST_USED).
+            // Non-favorite drawer icons decode lazily on Dispatchers.IO as list cells appear.
             val j2meFolderUri = PreferencesManager.getJ2meFolderUri(context)
             val (loadedCounts, loadedApps) = withContext(Dispatchers.IO) {
                 val counts = loadLaunchCounts()
-                IconPackManager.getActiveParsedPack(context)
                 val androidApps = context.packageManager
                     .queryIntentActivities(launcherIntent, 0)
                     .map { resolveInfo ->
-                        IconPackManager.getOrLoadLauncherApp(
-                            context = context,
-                            preferences = prefs,
-                            resolveInfo = resolveInfo,
-                            includeInstallTime = needInstallTime
-                        )
+                        val pkgName = resolveInfo.activityInfo.packageName
+                        if (pkgName in favSet) {
+                            IconPackManager.getOrLoadLauncherApp(
+                                context = context,
+                                preferences = prefs,
+                                resolveInfo = resolveInfo,
+                                includeInstallTime = needInstallTime,
+                                prepareToDraw = true
+                            )
+                        } else {
+                            IconPackManager.loadLauncherAppMetadata(
+                                context = context,
+                                resolveInfo = resolveInfo,
+                                includeInstallTime = needInstallTime
+                            )
+                        }
                     }
                 val j2meGames = J2meGameRepository.scanFolder(context, prefs, j2meFolderUri)
+                // Drop parsed icon pack XML tables after resolving favorites; lazy drawer/picker
+                // loads will re-parse on demand if an icon pack is active.
+                IconPackManager.releaseParsedPack()
                 val list = (androidApps + j2meGames).sortedBy { it.lowercaseName }
                 counts to list
             }
             launchCounts = loadedCounts
             installTimesLoaded = needInstallTime
             apps = loadedApps
-            val compacted = loadedApps.count { it.iconBitmap.config == Bitmap.Config.RGB_565 }
-            Log.d(TAG, "Drawer loaded: ${loadedApps.size} icons, $compacted compacted to RGB_565")
+            Log.d(TAG, "Drawer metadata loaded: ${loadedApps.size} apps (${favSet.size} favorites pre-warmed)")
         }
     }
 

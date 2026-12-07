@@ -143,13 +143,14 @@ object LidLedManager : ClamshellListener {
      * Whether the AW22xxx outer LED exists: `true` = seen, `false` = root confirmed it is
      * missing (non-AT-M120 phone), `null` = unknown. SELinux can hide vendor sysfs from apps,
      * so only a root check that actually ran may answer `false`; unknown behaves like present.
+     * Probed off the main thread in [probeLedHardware] so class initialization never touches sysfs.
      */
-    private val _hasLedHardware = MutableStateFlow<Boolean?>(
-        if (File(LED_SYSFS_DIR).exists()) true else null
-    )
+    private val _hasLedHardware = MutableStateFlow<Boolean?>(null)
     val hasLedHardware: StateFlow<Boolean?> = _hasLedHardware.asStateFlow()
 
+    private val initLock = Any()
     private var appContext: Context? = null
+    @Volatile
     private var isInitialized = false
     private var shimmerWakeLock: PowerManager.WakeLock? = null
     private var helperBinaryPath: String? = null
@@ -465,7 +466,11 @@ object LidLedManager : ClamshellListener {
     fun init(context: Context) {
         if (isInitialized) return
         val app = context.applicationContext
-        appContext = app
+        synchronized(initLock) {
+            if (isInitialized) return
+            appContext = app
+            isInitialized = true
+        }
 
         ensureHelperInstalled(app)
         ClamshellManager.addListener(this)
@@ -520,7 +525,6 @@ object LidLedManager : ClamshellListener {
                 .collectLatest { updateLedState() }
         }
 
-        isInitialized = true
         Log.d(TAG, "LidLedManager initialized (initial charging=$isChargingState)")
     }
 
@@ -895,10 +899,16 @@ object LidLedManager : ClamshellListener {
         lastShimmeredPostTime = lastPostTime
     }
 
-    /** Asks root whether the LED node exists when the app itself can't see it. */
+    /** Probes sysfs (and asks root if hidden by SELinux) off the main thread. */
     private fun probeLedHardware() {
-        if (_hasLedHardware.value != null || !RootShell.isRootAvailable()) return
-        scope.launch {
+        if (_hasLedHardware.value != null) return
+        scope.launch(Dispatchers.IO) {
+            if (_hasLedHardware.value != null) return@launch
+            if (File(LED_SYSFS_DIR).exists()) {
+                _hasLedHardware.value = true
+                return@launch
+            }
+            if (!RootShell.isRootAvailable()) return@launch
             val result = RootShell.execute("[ -e $LED_SYSFS_DIR ] && echo yes || echo no", 5_000L)
             when (result.stdout.lastOrNull()?.trim()) {
                 "yes" -> _hasLedHardware.value = true

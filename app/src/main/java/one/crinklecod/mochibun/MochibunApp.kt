@@ -1,13 +1,7 @@
 package one.crinklecod.mochibun
 
-import android.app.ActivityManager
 import android.app.Application
-import android.os.Build
-import coil.ImageLoader
-import coil.ImageLoaderFactory
-import coil.decode.GifDecoder
-import coil.decode.ImageDecoderDecoder
-import coil.memory.MemoryCache
+import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,16 +22,17 @@ import one.crinklecod.mochibun.data.repository.ExternalThemeManager
 import one.crinklecod.mochibun.data.repository.HardwareRemapManager
 import one.crinklecod.mochibun.data.repository.IconPackManager
 import one.crinklecod.mochibun.data.repository.J2meGameRepository
+import one.crinklecod.mochibun.data.repository.MediaSessionTracker
 import one.crinklecod.mochibun.data.repository.NotificationTracker
 import one.crinklecod.mochibun.data.repository.TypographyManager
 import one.crinklecod.mochibun.data.repository.WidgetRepository
 import one.crinklecod.mochibun.pet.PetBleCompanionServer
 import one.crinklecod.mochibun.pet.PetManager
 import one.crinklecod.mochibun.ui.components.MascotSpriteStore
+import one.crinklecod.mochibun.ui.components.clearWallpaperOverlayCache
 import one.crinklecod.mochibun.ui.dialogs.clearDialogBitmapCaches
-import com.topjohnwu.superuser.Shell
 
-class MochibunApp : Application(), ImageLoaderFactory {
+class MochibunApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -75,77 +70,54 @@ class MochibunApp : Application(), ImageLoaderFactory {
     private fun initUnlockedServices() {
         PreferencesManager.init(this)
         PetManager.init(this)
-        // Opt-in MicroMochi BLE keychain; stays idle (no radio work) while the switch is off
-        PetBleCompanionServer.init(this)
-        ExternalThemeManager.init(this)
+        // Registers the hardware key receiver; preference table loading runs off the main thread.
         HardwareRemapManager.init(this)
-        TypographyManager.scanFontsInBackground(this)
-        LidLedManager.init(this)
         SoundEffectManager.init(this)
-        WidgetRepository.init(this)
-        CursorServiceWatchdog.init(this)
         // VirtualCursorService is started on demand (F4 / cursor toggle) and stops when hidden.
+        // CustomStickerRepository and TorchManager initialize lazily when Page 0 / sticker UIs /
+        // Quick Settings card or flashlight toggle are used (avoiding cold-start disk & cameraserver IPC).
 
-        // Disk/JSON/PNG header restores and Binder IPCs run off the main thread so cold launch
-        // reaches MainActivity.onCreate() without blocking on I/O or system_server / cameraserver.
+        // Non-first-frame disk/JSON/PNG/YAML/sysfs restores and Binder IPCs run off the main thread
+        // so cold launch reaches MainActivity.onCreate() without blocking on I/O or system_server.
         appScope.launch {
+            if (PreferencesManager.bleCompanionEnabled.value) {
+                PetBleCompanionServer.init(this@MochibunApp)
+            }
+            if (PreferencesManager.isCursorWatchdogEnabled(this@MochibunApp)) {
+                CursorServiceWatchdog.init(this@MochibunApp)
+            }
+            ExternalThemeManager.initIfExternalThemeSelected(this@MochibunApp)
+            TypographyManager.loadActiveFontInBackground(this@MochibunApp)
+            WidgetRepository.init(this@MochibunApp)
+            LidLedManager.init(this@MochibunApp)
             CustomMascotManager.restore(this@MochibunApp)
             CustomCardBorderManager.restore(this@MochibunApp)
-            CustomStickerRepository.init(this@MochibunApp)
             MediaVolumeLockSync.init(this@MochibunApp)
             PreferencesManager.syncSoftKeyNavToGlobal(this@MochibunApp)
             CursorPreferences.syncToggleKeyToGlobal(this@MochibunApp)
-            one.crinklecod.mochibun.core.system.TorchManager.init(this@MochibunApp)
         }
     }
 
-    // Process-wide caches. The drawer list itself is released by MainActivity, which owns the ViewModel.
+    // Process-wide caches. The drawer list and stopped ComposeView tree are released by MainActivity.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val tier = memoryTrimTier(level, launcherVisible = one.crinklecod.mochibun.ui.MainActivity.isForeground)
-        if (tier >= MemoryTrimTier.PICKER) IconPackManager.trimPickerCache()
-        if (tier >= MemoryTrimTier.BACKGROUND) {
+        if (tier >= MemoryTrimTier.PICKER) {
+            IconPackManager.trimPickerCache()
+        }
+        if (tier >= MemoryTrimTier.UI_HIDDEN) {
             NotificationTracker.clearCache()
             com.android.quickstep.RecentTasksManager.clearCache()
+            CustomStickerRepository.clearCache()
+            J2meGameRepository.clearCache()
+            clearDialogBitmapCaches()
+            CustomCardBorderManager.clearCache()
         }
         if (tier >= MemoryTrimTier.RELEASE_DRAWER) {
-            J2meGameRepository.clearCache()
             MascotSpriteStore.clearCache()
-            CustomStickerRepository.clearCache()
-            clearDialogBitmapCaches()
+            MediaSessionTracker.clearArtworkCache()
+            clearWallpaperOverlayCache()
         }
-    }
-
-    override fun newImageLoader(): ImageLoader {
-        val tinyRam = isOneGbClassDevice(totalRamBytes())
-        return ImageLoader.Builder(this)
-            .components {
-                // ~1 GB phones skip animated GIF decoding: Coil then shows the first frame as a still
-                if (!tinyRam) {
-                    if (Build.VERSION.SDK_INT >= 28) {
-                        add(ImageDecoderDecoder.Factory())
-                    } else {
-                        add(GifDecoder.Factory())
-                    }
-                }
-            }
-            .memoryCache {
-                MemoryCache.Builder(this)
-                    // Low memory budget (~1.8 GB RAM / MT6761): limit cache to 5% of app memory;
-                    // ~1 GB phones get half that to stay clear of the low memory killer
-                    .maxSizePercent(if (tinyRam) 0.025 else 0.05)
-                    .build()
-            }
-            .allowHardware(false) // Use software bitmap allocation to prevent GPU memory exhaustion
-            .crossfade(false)
-            .build()
-    }
-
-    private fun totalRamBytes(): Long {
-        val am = getSystemService(ActivityManager::class.java) ?: return 0L
-        val info = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(info)
-        return info.totalMem
     }
 }
 

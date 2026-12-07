@@ -978,7 +978,7 @@ fun ThemeStudioDialog(
                                 )
                                 Text(
                                     selectedFontOption.subtitle,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     color = draft.fgTextColor.copy(alpha = 0.7f)
                                 )
                             }
@@ -1057,7 +1057,7 @@ fun ThemeStudioDialog(
                                 )
                                 Text(
                                     draftBorderStyle.subtitle,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     color = draft.fgTextColor.copy(alpha = 0.7f)
                                 )
                             }

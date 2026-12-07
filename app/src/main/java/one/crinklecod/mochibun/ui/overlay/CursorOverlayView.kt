@@ -1,10 +1,11 @@
 package one.crinklecod.mochibun.ui.overlay
 
-import one.crinklecod.mochibun.BuildConfig
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.Animatable
@@ -19,12 +20,22 @@ import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
-import coil.imageLoader
-import coil.request.Disposable
-import coil.request.ImageRequest
+import androidx.annotation.RequiresApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import one.crinklecod.mochibun.BuildConfig
 import one.crinklecod.mochibun.R
 import one.crinklecod.mochibun.data.prefs.CursorPreferences
 import one.crinklecod.mochibun.data.prefs.HotspotAlignment
+import one.crinklecod.mochibun.ui.components.MascotSpriteStore
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
 import kotlin.math.round
 
 /**
@@ -75,10 +86,11 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         adjustViewBounds = true
     }
 
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var currentLoadJob: Job? = null
     private var currentDrawable: Drawable? = null
     private var defaultCursorBitmap: Bitmap? = null
     private var clickFeedbackAnimator: ValueAnimator? = null
-    private var currentDisposable: Disposable? = null
     private var isOverlayVisible = false
     private var lastRequestedUri: Uri? = null
     private var lastRequestedSizePx: Int = -1
@@ -176,72 +188,161 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * Loads the cursor asset asynchronously using Coil. Supports custom file/content URIs
-     * and animated GIFs, falling back gracefully to bundled R.drawable.cursor or programmatic pixel art.
+     * Loads the cursor asset asynchronously off the main thread using Android's native
+     * [ImageDecoder] on API 28+ (supporting animated GIFs via [AnimatedImageDrawable]) and
+     * [BitmapFactory] on API 27, falling back gracefully to bundled `R.drawable.cursor` or
+     * programmatic pixel art.
      */
     private fun loadCursorAsset(uri: Uri?) {
-        currentDisposable?.dispose()
-        currentDisposable = null
+        currentLoadJob?.cancel()
+        currentLoadJob = null
         (currentDrawable as? Animatable)?.stop()
 
         hasRequestedAsset = true
         lastRequestedUri = uri
         lastRequestedSizePx = cursorSizePx
 
-        val targetData: Any = uri ?: R.drawable.cursor
-
-        val request = ImageRequest.Builder(context)
-            .data(targetData)
-            .size(cursorSizePx)
-            .target(
-                onSuccess = { drawable ->
-                    applyCursorDrawable(drawable)
-                },
-                onError = {
-                    if (uri != null) {
+        val targetPx = cursorSizePx
+        val appContext = context.applicationContext
+        currentLoadJob = loadScope.launch {
+            val allowAnimated = !MascotSpriteStore.isStaticFramesOnly(appContext)
+            val decoded = withContext(Dispatchers.IO) {
+                var result: Drawable? = null
+                if (uri != null) {
+                    result = decodeCursorDrawable(appContext, uri, targetPx, allowAnimated)
+                    if (result == null) {
                         Log.w(TAG, "Failed to load custom cursor URI ($uri), falling back to default cursor")
-                        loadDefaultBundledCursor()
-                    } else {
-                        Log.w(TAG, "Failed to load default bundled cursor, falling back to programmatic cursor")
-                        applyProgrammaticFallback()
                     }
                 }
-            )
-            .build()
-
-        currentDisposable = context.imageLoader.enqueue(request)
+                if (result == null) {
+                    result = decodeCursorDrawable(appContext, null, targetPx, allowAnimated)
+                }
+                result
+            }
+            if (decoded != null) {
+                applyCursorDrawable(decoded)
+            } else {
+                Log.w(TAG, "Failed to load bundled fallback cursor, applying programmatic cursor")
+                applyProgrammaticFallback()
+            }
+        }
     }
 
-    private fun loadDefaultBundledCursor() {
-        val fallbackRequest = ImageRequest.Builder(context)
-            .data(R.drawable.cursor)
-            .size(cursorSizePx)
-            .target(
-                onSuccess = { drawable ->
-                    applyCursorDrawable(drawable)
-                },
-                onError = {
-                    Log.w(TAG, "Failed to load bundled fallback cursor, applying programmatic cursor")
-                    applyProgrammaticFallback()
-                }
-            )
-            .build()
-        currentDisposable = context.imageLoader.enqueue(fallbackRequest)
+    private fun decodeCursorDrawable(
+        appContext: Context,
+        uri: Uri?,
+        targetPx: Int,
+        allowAnimated: Boolean
+    ): Drawable? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            decodeWithImageDecoder(appContext, uri, targetPx, allowAnimated)
+        } else {
+            decodeWithBitmapFactory(appContext, uri, targetPx)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Error decoding cursor asset ($uri): ${e.message}")
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "OOM decoding cursor asset ($uri): ${e.message}")
+        null
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun decodeWithImageDecoder(
+        appContext: Context,
+        uri: Uri?,
+        targetPx: Int,
+        allowAnimated: Boolean
+    ): Drawable {
+        val source = when {
+            uri == null -> ImageDecoder.createSource(appContext.resources, R.drawable.cursor)
+            uri.scheme == "file" && !uri.path.isNullOrEmpty() ->
+                ImageDecoder.createSource(File(uri.path!!))
+            else -> ImageDecoder.createSource(appContext.contentResolver, uri)
+        }
+        val headerListener = ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
+            // Software allocator avoids GPU texture pressure for tiny cursor sprites on MT6761
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val srcW = info.size.width.coerceAtLeast(1)
+            val srcH = info.size.height.coerceAtLeast(1)
+            if (srcW > targetPx || srcH > targetPx) {
+                val scale = minOf(targetPx.toFloat() / srcW, targetPx.toFloat() / srcH)
+                decoder.setTargetSize(
+                    (srcW * scale).toInt().coerceAtLeast(1),
+                    (srcH * scale).toInt().coerceAtLeast(1)
+                )
+            }
+        }
+        return if (allowAnimated) {
+            ImageDecoder.decodeDrawable(source, headerListener)
+        } else {
+            val bitmap = ImageDecoder.decodeBitmap(source, headerListener)
+            BitmapDrawable(appContext.resources, bitmap)
+        }
+    }
+
+    private fun decodeWithBitmapFactory(
+        appContext: Context,
+        uri: Uri?,
+        targetPx: Int
+    ): Drawable? {
+        val bounds = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+            inScaled = false
+        }
+        if (uri == null) {
+            BitmapFactory.decodeResource(appContext.resources, R.drawable.cursor, bounds)
+        } else {
+            openUriStream(appContext, uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            } ?: return null
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetPx &&
+            bounds.outHeight / (sample * 2) >= targetPx
+        ) {
+            sample *= 2
+        }
+
+        val decodeOpts = BitmapFactory.Options().apply {
+            inScaled = false
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bitmap = if (uri == null) {
+            BitmapFactory.decodeResource(appContext.resources, R.drawable.cursor, decodeOpts)
+        } else {
+            openUriStream(appContext, uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            }
+        } ?: return null
+
+        return BitmapDrawable(appContext.resources, bitmap)
+    }
+
+    private fun openUriStream(appContext: Context, uri: Uri): BufferedInputStream? {
+        val raw = if (uri.scheme == "file" && !uri.path.isNullOrEmpty()) {
+            FileInputStream(File(uri.path!!))
+        } else {
+            appContext.contentResolver.openInputStream(uri)
+        } ?: return null
+        return BufferedInputStream(raw)
     }
 
     private fun applyCursorDrawable(drawable: Drawable) {
         if (BuildConfig.DEBUG) Log.d(TAG, "applyCursorDrawable: loaded ${drawable::class.java.name}, isAnimatable=${drawable is Animatable}, isOverlayVisible=$isOverlayVisible")
         (currentDrawable as? Animatable)?.stop()
 
-        var inner: Drawable? = drawable
-        while (inner is coil.drawable.ScaleDrawable) {
-            inner = inner.child
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is AnimatedImageDrawable) {
+            drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && inner is AnimatedImageDrawable) {
-            inner.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-        }
-
+        @Suppress("DEPRECATION")
+        drawable.setFilterBitmap(false)
         if (drawable is BitmapDrawable) {
             // Disable bilinear filtering to keep pixel art crisp
             drawable.paint.isFilterBitmap = false
@@ -253,7 +354,7 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         imageView.setImageDrawable(drawable)
 
         if (isOverlayVisible) {
-            val anim = (drawable as? Animatable) ?: (inner as? Animatable)
+            val anim = drawable as? Animatable
             if (BuildConfig.DEBUG) Log.d(TAG, "applyCursorDrawable: starting animation on visible overlay (anim=$anim)")
             anim?.start()
         }
@@ -397,8 +498,8 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
     fun release() {
         clickFeedbackAnimator?.cancel()
         clickFeedbackAnimator = null
-        currentDisposable?.dispose()
-        currentDisposable = null
+        currentLoadJob?.cancel()
+        currentLoadJob = null
         hasRequestedAsset = false
         lastRequestedUri = null
         lastRequestedSizePx = -1

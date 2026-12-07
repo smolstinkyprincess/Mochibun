@@ -313,6 +313,9 @@ fun StickerPickerDialog(
     val theme = LocalLauncherTheme.current
     val scope = rememberCoroutineScope()
     val customStickers by CustomStickerRepository.stickers.collectAsState()
+    LaunchedEffect(Unit) {
+        CustomStickerRepository.ensureInitialized(context)
+    }
     val entries = remember(customStickers) {
         StickerKind.entries.map { StickerCatalogEntry.BuiltIn(it) } +
             customStickers.map { StickerCatalogEntry.Custom(it) }
@@ -679,6 +682,9 @@ fun CustomStickersManagerDialog(
     val theme = LocalLauncherTheme.current
     val scope = rememberCoroutineScope()
     val stickers by CustomStickerRepository.stickers.collectAsState()
+    LaunchedEffect(Unit) {
+        CustomStickerRepository.ensureInitialized(context)
+    }
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
 

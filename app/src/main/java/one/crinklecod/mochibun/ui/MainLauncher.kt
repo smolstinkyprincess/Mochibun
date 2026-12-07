@@ -23,8 +23,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -125,17 +127,45 @@ fun MainLauncher(
         LauncherViewModel(context.applicationContext as android.app.Application)
     }
 
-    val nav = rememberLauncherNavigationState()
+    val nav = rememberLauncherNavigationState(launcherVm)
     var activeModal by nav.activeModalState
     LaunchedEffect(settingsRequestCount) {
-        if (settingsRequestCount > 0) activeModal = ActiveModal.KeyboardSettings
+        if (settingsRequestCount > launcherVm.handledSettingsRequestCount) {
+            launcherVm.handledSettingsRequestCount = settingsRequestCount
+            activeModal = ActiveModal.KeyboardSettings
+        }
     }
 
-    // Initialize PreferencesManager and ExternalThemeManager synchronously in remember
-    // before any StateFlow collection to prevent initial-composition race conditions.
+    // Persist small navigation scalars in LauncherViewModel so stopped ComposeView disposal
+    // under critical background trim restores the exact page and focus spot on return.
+    LaunchedEffect(nav, launcherVm) {
+        snapshotFlow {
+            Triple(
+                nav.pagerState.currentPage,
+                nav.selectedFavoriteIndex,
+                nav.homeFocusArea
+            )
+        }.collect { (page, selFav, focusArea) ->
+            launcherVm.savedPagerPage = page
+            launcherVm.savedSelectedFavoriteIndex = selFav
+            launcherVm.savedFavoriteIndexOnHome = nav.savedFavoriteIndexOnHome
+            launcherVm.savedHomeFocusArea = focusArea
+        }
+    }
+    DisposableEffect(nav, launcherVm) {
+        onDispose {
+            launcherVm.savedPagerPage = nav.pagerState.currentPage
+            launcherVm.savedSelectedFavoriteIndex = nav.selectedFavoriteIndex
+            launcherVm.savedFavoriteIndexOnHome = nav.savedFavoriteIndexOnHome
+            launcherVm.savedHomeFocusArea = nav.homeFocusArea
+        }
+    }
+
+    // Initialize PreferencesManager synchronously before any StateFlow collection; only scan
+    // external YAML themes on cold start when the saved preset is actually an external theme.
     val preferences = remember(context) {
         PreferencesManager.init(context)
-        ExternalThemeManager.init(context)
+        ExternalThemeManager.initIfExternalThemeSelected(context)
         PreferencesManager.getPrefs(context)
     }
 
@@ -251,7 +281,10 @@ fun MainLauncher(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(appListRefreshCount) {
-        launcherVm.loadApps()
+        if (appListRefreshCount != launcherVm.handledAppListRefreshCount) {
+            launcherVm.handledAppListRefreshCount = appListRefreshCount
+            launcherVm.loadApps()
+        }
     }
 
     val isIconPickerOpen = activeModal is ActiveModal.IconPicker
@@ -263,15 +296,10 @@ fun MainLauncher(
         }
     }
 
-    val visibleApps = launcherVm.visibleApps
-    val letterStarts = launcherVm.letterStarts
     val favoriteItems = launcherVm.favoriteItems
 
     val favoriteItemCount = favoriteItems.size
     val homeTracker = nav.homeTracker
-    var selectedDrawerIndex by nav.selectedDrawerIndexState
-    var drawerRailFocused by nav.drawerRailFocusedState
-    var drawerRailHoveredLetter by nav.drawerRailHoveredLetterState
     // Mochibunny pet pill: selection, auto-close timer tick, and stats toggle live in MutableState
     // containers without `by` reads here so D-pad/pill ticks never recompose the root.
     val petPillSelectionState = remember { mutableIntStateOf(PET_PILL_FEED) }
@@ -279,9 +307,6 @@ fun MainLauncher(
     val showPetStatsState = remember { mutableStateOf(false) }
     var mascotReaction by remember { mutableStateOf(MascotReaction()) }
 
-    // 0 = center not pressed, 1 = pressed, 2 = held long (menu already opened)
-    var centerKeyState by nav.centerKeyPressState
-    var poundKeyState by nav.poundKeyPressState
     val t9State = nav.t9State
     val focusRequester = nav.focusRequester
 
@@ -300,8 +325,6 @@ fun MainLauncher(
     }
 
     val isHomeScreenActive = nav.isHomeScreenActive
-
-    val isSidePageActive = nav.isSidePageActive
     val isHomeVisible = nav.isHomeVisible
 
     fun openPetPillModal() {
@@ -396,23 +419,30 @@ fun MainLauncher(
     val lidCloseSeq by ClamshellManager.lidCloseSequence.collectAsState()
     val openAwakeSeq by ClamshellManager.openAwakeSequence.collectAsState()
     val pendingOpenActionSeq by ClamshellManager.pendingOpenActionSequence.collectAsState()
-    val initialCloseSeq = remember { lidCloseSeq }
-    var handledCloseSeq by remember { mutableIntStateOf(0) }
-    var handledWakeSeq by remember { mutableIntStateOf(openAwakeSeq) }
-    var handledOpenActionSeq by remember { mutableIntStateOf(0) }
+    val initialCloseSeq = remember(launcherVm) {
+        launcherVm.initialCloseSeqCaptured ?: lidCloseSeq.also { launcherVm.initialCloseSeqCaptured = it }
+    }
+    var handledCloseSeq by remember(launcherVm) { mutableIntStateOf(launcherVm.handledCloseSeq) }
+    var handledWakeSeq by remember(launcherVm) {
+        mutableIntStateOf(launcherVm.handledWakeSeq ?: openAwakeSeq.also { launcherVm.handledWakeSeq = it })
+    }
+    var handledOpenActionSeq by remember(launcherVm) { mutableIntStateOf(launcherVm.handledOpenActionSeq) }
 
     // Flip physically closed (never a display timeout): dismiss transient modals, collapse folder/drawer, reset T9 state, and position on Home
     LaunchedEffect(lidCloseSeq, lidClosedCount) {
-        if (lidCloseSeq > handledCloseSeq || lidClosedCount > 0) {
-            val playSnap = lidCloseSeq > initialCloseSeq || lidClosedCount > 0
+        val newLidClosedCount = lidClosedCount > launcherVm.handledLidClosedCount
+        if (lidCloseSeq > handledCloseSeq || newLidClosedCount) {
+            val playSnap = lidCloseSeq > initialCloseSeq || newLidClosedCount
             handledCloseSeq = lidCloseSeq
+            launcherVm.handledCloseSeq = lidCloseSeq
+            launcherVm.handledLidClosedCount = lidClosedCount
             if (playSnap) SoundEffectManager.playSnap(context)
             VirtualCursorService.hideCursor()
             nav.isPetPillOpen = false
             activeModal = null
             drawerOpen = false
-            centerKeyState = 0
-            poundKeyState = 0
+            nav.centerKeyState = 0
+            nav.poundKeyState = 0
             t9State.t9Key = null
             t9State.t9Time = 0L
             nav.homeFocusArea = if (favoriteItemCount > 0) 0 else 1
@@ -423,14 +453,15 @@ fun MainLauncher(
 
     // Non-root Screen-Off Flip Reset: same clean slate as a detected flip close, minus the snap sound
     LaunchedEffect(screenOffResetCount) {
-        if (screenOffResetCount > 0) {
+        if (screenOffResetCount > launcherVm.handledScreenOffResetCount) {
+            launcherVm.handledScreenOffResetCount = screenOffResetCount
             VirtualCursorService.hideCursor()
             nav.isPetPillOpen = false
             activeModal = null
             drawerOpen = false
-            drawerRailFocused = false
-            centerKeyState = 0
-            poundKeyState = 0
+            nav.drawerRailFocused = false
+            nav.centerKeyState = 0
+            nav.poundKeyState = 0
             t9State.t9Key = null
             t9State.t9Time = 0L
             nav.homeFocusArea = if (favoriteItemCount > 0) 0 else 1
@@ -441,21 +472,27 @@ fun MainLauncher(
 
     // Keyguard dismissed: unlocking always lands on Home, never inside a drawer left open before the lock
     LaunchedEffect(unlockCount) {
-        if (unlockCount > 0) {
+        if (unlockCount > launcherVm.handledUnlockCount) {
+            launcherVm.handledUnlockCount = unlockCount
             drawerOpen = false
-            drawerRailFocused = false
+            nav.drawerRailFocused = false
         }
     }
 
     // Entered OPEN_AWAKE: wake focus recovery for physical D-pad contracts.
     LaunchedEffect(openAwakeSeq, lidOpenCount) {
-        if ((openAwakeSeq > handledWakeSeq || lidOpenCount > 0) && !anyModalOpen) {
+        val newLidOpenCount = lidOpenCount > launcherVm.handledLidOpenCount
+        if ((openAwakeSeq > handledWakeSeq || newLidOpenCount) && !anyModalOpen) {
             handledWakeSeq = openAwakeSeq
+            launcherVm.handledWakeSeq = openAwakeSeq
+            launcherVm.handledLidOpenCount = lidOpenCount
             homeTracker.wasActive = true
             homeTracker.settledTimestamp = SystemClock.uptimeMillis()
             focusRequester.requestFocus()
-        } else if (openAwakeSeq > handledWakeSeq) {
+        } else if (openAwakeSeq > handledWakeSeq || newLidOpenCount) {
             handledWakeSeq = openAwakeSeq
+            launcherVm.handledWakeSeq = openAwakeSeq
+            launcherVm.handledLidOpenCount = lidOpenCount
         }
     }
 
@@ -478,6 +515,7 @@ fun MainLauncher(
         if (!isActivityResumed || currentlyLocked) return@LaunchedEffect
 
         handledOpenActionSeq = pendingOpenActionSeq
+        launcherVm.handledOpenActionSeq = pendingOpenActionSeq
         val fresh = isPendingOpenActionFresh(
             nowUptimeMs = SystemClock.uptimeMillis(),
             pendingActionUptimeMs = ClamshellManager.lastPendingOpenActionUptimeMs,
@@ -504,7 +542,7 @@ fun MainLauncher(
         if (!resumed) {
             if (action == LidOpenAction.NOTIFICATIONS || action == LidOpenAction.QUICK_MEMO) {
                 drawerOpen = false
-                drawerRailFocused = false
+                nav.drawerRailFocused = false
             }
             val targetPage = when (action) {
                 LidOpenAction.NOTIFICATIONS -> 2
@@ -556,75 +594,16 @@ fun MainLauncher(
         }
     }
 
-    LaunchedEffect(visibleApps) {
-        selectedDrawerIndex =
-            selectedDrawerIndex.coerceIn(0, (visibleApps.size - 1).coerceAtLeast(0))
-    }
-
-    // Keep the focused drawer card on screen. selectedDrawerIndex is observed with snapshotFlow
-    // rather than used as an effect key: a key read here recomposed the whole launcher root on
-    // every D-pad step / T9 jump in the drawer. collectLatest cancels an in-flight scroll when the
-    // next step arrives, like the old effect restart did.
-    LaunchedEffect(drawerOpen, visibleApps.size) {
-        if (!drawerOpen) return@LaunchedEffect
-        snapshotFlow { nav.selectedDrawerIndex }.collectLatest { selectedDrawerIndex ->
-            if (visibleApps.isNotEmpty() && selectedDrawerIndex in visibleApps.indices) {
-                val layoutInfo = listState.layoutInfo
-                val clearBottom = (layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding)
-                    .coerceAtLeast(0)
-                val selectedItem = layoutInfo.visibleItemsInfo.firstOrNull {
-                    it.index == selectedDrawerIndex
-                }
-                if (selectedItem != null) {
-                    val itemEnd = selectedItem.offset + selectedItem.size
-                    if (selectedItem.offset < 0) {
-                        listState.scrollBy(selectedItem.offset.toFloat())
-                    } else if (itemEnd > clearBottom) {
-                        listState.scrollBy((itemEnd - clearBottom).toFloat())
-                    }
-                } else {
-                    val firstVisible = layoutInfo.visibleItemsInfo.firstOrNull()
-                    val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()
-                    if (lastVisible != null &&
-                        selectedDrawerIndex > lastVisible.index &&
-                        selectedDrawerIndex - lastVisible.index <= 2
-                    ) {
-                        // Use scrollBy so LazyColumn keeps item prefetching active on 1-row steps
-                        val delta = selectedDrawerIndex - lastVisible.index
-                        val stepPx = lastVisible.size + layoutInfo.mainAxisItemSpacing
-                        val estimatedBottom = lastVisible.offset + lastVisible.size + delta * stepPx
-                        val scrollDelta = (estimatedBottom - clearBottom).toFloat()
-                        if (scrollDelta > 0f) {
-                            listState.scrollBy(scrollDelta)
-                        } else {
-                            listState.scrollToItem(
-                                index = selectedDrawerIndex,
-                                scrollOffset = -(clearBottom - lastVisible.size).coerceAtLeast(0)
-                            )
-                        }
-                    } else if (firstVisible != null &&
-                        selectedDrawerIndex < firstVisible.index &&
-                        firstVisible.index - selectedDrawerIndex <= 2
-                    ) {
-                        val delta = firstVisible.index - selectedDrawerIndex
-                        val stepPx = firstVisible.size + layoutInfo.mainAxisItemSpacing
-                        val scrollDelta = (firstVisible.offset - delta * stepPx).toFloat()
-                        if (scrollDelta < 0f) {
-                            listState.scrollBy(scrollDelta)
-                        } else {
-                            listState.scrollToItem(selectedDrawerIndex)
-                        }
-                    } else {
-                        listState.scrollToItem(selectedDrawerIndex)
-                    }
-                }
-            }
+    LaunchedEffect(launcherVm) {
+        snapshotFlow { launcherVm.visibleApps.size }.collect { count ->
+            nav.selectedDrawerIndex =
+                nav.selectedDrawerIndex.coerceIn(0, (count - 1).coerceAtLeast(0))
         }
     }
 
     val openContextActionForCurrentFocus: () -> Unit = {
         if (drawerOpen) {
-            launcherVm.visibleApps.getOrNull(selectedDrawerIndex)?.let { app ->
+            launcherVm.visibleApps.getOrNull(nav.selectedDrawerIndex)?.let { app ->
                 activeModal = ActiveModal.AppAction(app)
             }
         } else if (isHomeScreenActive) {
@@ -643,13 +622,17 @@ fun MainLauncher(
         }
     }
 
-    // Timed long-press detection for Center/OK button so holding OK opens menus immediately
-    LaunchedEffect(centerKeyState, drawerOpen, isHomeScreenActive, anyModalOpen) {
-        if (centerKeyState == 1 && !anyModalOpen && (drawerOpen || isHomeScreenActive)) {
-            delay(420L)
-            if (centerKeyState == 1 && !anyModalOpen) {
-                centerKeyState = 2
-                openContextActionForCurrentFocus()
+    // Timed long-press detection for Center/OK button so holding OK opens menus immediately.
+    // Observed via snapshotFlow so every OK press/release does not recompose the launcher root.
+    LaunchedEffect(nav, drawerOpen, isHomeScreenActive, anyModalOpen) {
+        if (anyModalOpen || (!drawerOpen && !isHomeScreenActive)) return@LaunchedEffect
+        snapshotFlow { nav.centerKeyState }.collectLatest { state ->
+            if (state == 1 && !nav.anyModalOpen) {
+                delay(420L)
+                if (nav.centerKeyState == 1 && !nav.anyModalOpen) {
+                    nav.centerKeyState = 2
+                    openContextActionForCurrentFocus()
+                }
             }
         }
     }
@@ -658,10 +641,11 @@ fun MainLauncher(
 
     // "Open Quick Memo" key remap action (MainActivity.EXTRA_OPEN_QUICK_MEMO): show it over Home
     LaunchedEffect(quickMemoRequestCount) {
-        if (quickMemoRequestCount > 0) {
+        if (quickMemoRequestCount > launcherVm.handledQuickMemoRequestCount) {
+            launcherVm.handledQuickMemoRequestCount = quickMemoRequestCount
             nav.isPetPillOpen = false
             drawerOpen = false
-            poundKeyState = 0
+            nav.poundKeyState = 0
             activeModal = ActiveModal.QuickMemo
             if (pagerState.currentPage != 1) {
                 pendingTargetPage = 1
@@ -678,7 +662,7 @@ fun MainLauncher(
     ) {
         // Modal dialogs manage their own focus.
         if (anyModalOpen) {
-            centerKeyState = 0
+            nav.centerKeyState = 0
             return@LaunchedEffect
         }
 
@@ -690,19 +674,21 @@ fun MainLauncher(
     // physical home button press brings user back to home screen;
     // pressed again while already sitting on Home, it opens the app drawer instead
     LaunchedEffect(homePressCount) {
-        if (homePressCount > 0 && homePressedWhileVisible && isHomeScreenActive) {
+        if (homePressCount <= launcherVm.handledHomePressCount) return@LaunchedEffect
+        launcherVm.handledHomePressCount = homePressCount
+        if (homePressedWhileVisible && isHomeScreenActive) {
             if (nav.isPetPillOpen && nav.homeFocusArea == HOME_FOCUS_MASCOT) {
                 closePetPillModal()
             } else {
                 nav.isPetPillOpen = false
-                selectedDrawerIndex = 0
+                nav.selectedDrawerIndex = 0
                 drawerOpen = true
             }
-        } else if (homePressCount > 0) {
+        } else {
             nav.isPetPillOpen = false
             drawerOpen = false
             activeModal = null
-            poundKeyState = 0
+            nav.poundKeyState = 0
             nav.homeFocusArea = if (favoriteItemCount > 0) 0 else 1
             pendingTargetPage = 1
             scope.launch {
@@ -786,9 +772,6 @@ fun MainLauncher(
             LauncherBackHandlers(
                 nav = nav,
                 launcherVm = launcherVm,
-                favoriteItems = favoriteItems,
-                isSidePageActive = isSidePageActive,
-                anyModalOpen = anyModalOpen,
                 scope = scope,
                 onClosePetPill = ::closePetPillModal,
                 onConsumeIncomingBundleUri = onConsumeIncomingBundleUri
@@ -886,9 +869,9 @@ fun MainLauncher(
                     activeModal = ActiveModal.FolderAction(folder)
                 }
             }
-            val onHomeOpenDrawer = remember {
+            val onHomeOpenDrawer = remember(nav) {
                 {
-                    selectedDrawerIndex = 0
+                    nav.selectedDrawerIndex = 0
                     drawerOpen = true
                 }
             }
@@ -933,6 +916,17 @@ fun MainLauncher(
                     nav.savedFavoriteIndexOnHome = firstIdx
                 }
             }
+            val onSidePageNavigateHome = remember(nav, scope) {
+                {
+                    nav.savedFavoriteIndexOnHome = 0
+                    pendingTargetPage = 1
+                    scope.launch { pagerState.animateScrollToPage(1) }
+                    Unit
+                }
+            }
+            val onWidgetArrangeModeChanged: (Boolean) -> Unit = remember {
+                { active -> isWidgetArrangeActive = active }
+            }
 
             HorizontalPager(
                 state = pagerState,
@@ -954,32 +948,16 @@ fun MainLauncher(
             ) { page ->
                 when (page) {
                     0 -> {
-                        val isWidgetTarget = (pendingTargetPage ?: pagerState.targetPage) == 0
-                        val isWidgetPageActive = !drawerOpen &&
-                            !anyModalOpen &&
-                            isWidgetTarget &&
-                            pagerState.currentPage == 0 &&
-                            pagerState.settledPage == 0 &&
-                            !pagerState.isScrollInProgress
-
-                        if (!drawerOpen && (pagerState.currentPage == 0 || pagerState.targetPage == 0 || pendingTargetPage == 0)) {
-                            WidgetPage(
-                                context = context,
-                                cardBgColor = cardBgColor,
-                                cardTextColor = cardTextColor,
-                                appActionColor = appActionColor,
-                                cardRoundness = cardRoundness,
-                                isActivePage = isWidgetPageActive,
-                                onNavigateHome = {
-                                    nav.savedFavoriteIndexOnHome = 0
-                                    pendingTargetPage = 1
-                                    scope.launch { pagerState.animateScrollToPage(1) }
-                                },
-                                onArrangeModeChanged = { isWidgetArrangeActive = it }
-                            )
-                        } else {
-                            Box(modifier = Modifier.fillMaxSize())
-                        }
+                        WidgetPagerSlot(
+                            nav = nav,
+                            context = context,
+                            cardBgColor = cardBgColor,
+                            cardTextColor = cardTextColor,
+                            appActionColor = appActionColor,
+                            cardRoundness = cardRoundness,
+                            onNavigateHome = onSidePageNavigateHome,
+                            onArrangeModeChanged = onWidgetArrangeModeChanged
+                        )
                     }
 
                     1 -> {
@@ -1015,28 +993,12 @@ fun MainLauncher(
                     }
 
                     2 -> {
-                        val isNotificationTarget = (pendingTargetPage ?: pagerState.targetPage) == 2
-                        val isNotificationPageActive = !drawerOpen &&
-                            !anyModalOpen &&
-                            isNotificationTarget &&
-                            pagerState.currentPage == 2 &&
-                            pagerState.settledPage == 2 &&
-                            !pagerState.isScrollInProgress
-
-                        if (!drawerOpen && (pagerState.currentPage == 2 || pagerState.targetPage == 2 || pendingTargetPage == 2)) {
-                            NotificationsScreen(
-                                context = context,
-                                cardRoundness = cardRoundness,
-                                isActivePage = isNotificationPageActive,
-                                onNavigateHome = {
-                                    nav.savedFavoriteIndexOnHome = 0
-                                    pendingTargetPage = 1
-                                    scope.launch { pagerState.animateScrollToPage(1) }
-                                }
-                            )
-                        } else {
-                            Box(modifier = Modifier.fillMaxSize())
-                        }
+                        NotificationsPagerSlot(
+                            nav = nav,
+                            context = context,
+                            cardRoundness = cardRoundness,
+                            onNavigateHome = onSidePageNavigateHome
+                        )
                     }
                 }
             }
@@ -1061,81 +1023,258 @@ fun MainLauncher(
                 onConsumeIncomingBundleUri = onConsumeIncomingBundleUri
             )
 
-            val currentVisibleApps by rememberUpdatedState(visibleApps)
-            // Read lazily (callbacks / AppDrawerScreen scopes) so drawer focus moves never
-            // invalidate this root composable
-            val drawerIndexProvider = remember(nav) { { nav.selectedDrawerIndex } }
-            val currentLetterStarts by rememberUpdatedState(letterStarts)
-            val onDrawerOptionsClick = remember(launcherVm) {
-                {
-                    currentVisibleApps.getOrNull(nav.selectedDrawerIndex)?.let { app ->
-                        activeModal = ActiveModal.AppAction(app)
-                    }
-                    Unit
-                }
-            }
-            val onDrawerCycleSortClick = remember(context, launcherVm) {
-                {
-                    val nextMode = launcherVm.cycleAppDrawerSortMode()
-                    SoundEffectManager.play(context, SoundEffect.CLICK)
-                    Toast.makeText(context, "♡ Sorted: ${nextMode.toastName}", Toast.LENGTH_SHORT).show()
-                }
-            }
-            val onDrawerAppClick = remember(context, launcherVm) {
-                { app: LauncherApp ->
-                    selectedDrawerIndex =
-                        currentVisibleApps.indexOfFirst { it.componentKey == app.componentKey }
-                    launcherVm.recordAppLaunch(app.packageName)
-                    J2meGameRepository.launchLauncherApp(context, app)
-                    Unit
-                }
-            }
-            val onDrawerAppLongClick = remember {
-                { app: LauncherApp ->
-                    selectedDrawerIndex =
-                        currentVisibleApps.indexOfFirst { it.componentKey == app.componentKey }
-                    activeModal = ActiveModal.AppAction(app)
-                }
-            }
-            val onDrawerBackToHome = remember {
-                {
-                    drawerRailFocused = false
-                    drawerOpen = false
-                }
-            }
-            val onDrawerLetterTap = remember(scope, listState) {
-                { letter: Char ->
-                    drawerRailHoveredLetter = letter
-                    val apps = currentVisibleApps
-                    val starts = currentLetterStarts
-                    val target = starts[letter]
-                        ?: starts.entries.firstOrNull { it.key > letter }?.value
-                        ?: (apps.size - 1)
-                    if (target >= 0 && apps.isNotEmpty()) {
-                        selectedDrawerIndex = target
-                        scope.launch { listState.scrollToItem(target) }
-                    }
-                }
-            }
-
             if (drawerOpen) {
-                AppDrawerScreen(
-                    visibleApps = visibleApps,
-                    selectedDrawerIndex = drawerIndexProvider,
-                    letterStarts = letterStarts,
-                    isRailFocused = drawerRailFocused,
-                    hoveredRailLetter = drawerRailHoveredLetter,
-                    sortMode = launcherVm.appDrawerSortMode,
+                LauncherDrawerOverlay(
+                    nav = nav,
+                    launcherVm = launcherVm,
                     listState = listState,
-                    onOptionsClick = onDrawerOptionsClick,
-                    onCycleSortClick = onDrawerCycleSortClick,
-                    onAppClick = onDrawerAppClick,
-                    onAppLongClick = onDrawerAppLongClick,
-                    onBackToHome = onDrawerBackToHome,
-                    isModalOpen = anyModalOpen,
-                    onLetterTap = onDrawerLetterTap
+                    scope = scope,
+                    anyModalOpen = anyModalOpen
                 )
             }
         }
     }
+}
+
+/**
+ * Isolated Page 0 (Widgets) host: derives mount and active flags via [derivedStateOf] so
+ * mid-swipe pager progress does not recompose [WidgetPage] 4–5× per drag.
+ */
+@Composable
+private fun WidgetPagerSlot(
+    nav: LauncherNavigationState,
+    context: android.content.Context,
+    cardBgColor: Color,
+    cardTextColor: Color,
+    appActionColor: Color,
+    cardRoundness: androidx.compose.ui.unit.Dp,
+    onNavigateHome: () -> Unit,
+    onArrangeModeChanged: (Boolean) -> Unit
+) {
+    val shouldMount by remember(nav) {
+        derivedStateOf {
+            !nav.drawerOpen && (
+                nav.pagerState.currentPage == 0 ||
+                    nav.pagerState.targetPage == 0 ||
+                    nav.pendingTargetPage == 0
+                )
+        }
+    }
+    if (!shouldMount) {
+        Box(modifier = Modifier.fillMaxSize())
+        return
+    }
+    val isWidgetPageActive by remember(nav) {
+        derivedStateOf {
+            !nav.drawerOpen &&
+                !nav.anyModalOpen &&
+                (nav.pendingTargetPage ?: nav.pagerState.targetPage) == 0 &&
+                nav.pagerState.currentPage == 0 &&
+                nav.pagerState.settledPage == 0 &&
+                !nav.pagerState.isScrollInProgress
+        }
+    }
+    WidgetPage(
+        context = context,
+        cardBgColor = cardBgColor,
+        cardTextColor = cardTextColor,
+        appActionColor = appActionColor,
+        cardRoundness = cardRoundness,
+        isActivePage = isWidgetPageActive,
+        onNavigateHome = onNavigateHome,
+        onArrangeModeChanged = onArrangeModeChanged
+    )
+}
+
+/**
+ * Isolated Page 2 (Notifications) host: derives mount and active flags via [derivedStateOf] so
+ * mid-swipe pager progress does not recompose [NotificationsScreen] 4–5× per drag.
+ */
+@Composable
+private fun NotificationsPagerSlot(
+    nav: LauncherNavigationState,
+    context: android.content.Context,
+    cardRoundness: androidx.compose.ui.unit.Dp,
+    onNavigateHome: () -> Unit
+) {
+    val shouldMount by remember(nav) {
+        derivedStateOf {
+            !nav.drawerOpen && (
+                nav.pagerState.currentPage == 2 ||
+                    nav.pagerState.targetPage == 2 ||
+                    nav.pendingTargetPage == 2
+                )
+        }
+    }
+    if (!shouldMount) {
+        Box(modifier = Modifier.fillMaxSize())
+        return
+    }
+    val isNotificationPageActive by remember(nav) {
+        derivedStateOf {
+            !nav.drawerOpen &&
+                !nav.anyModalOpen &&
+                (nav.pendingTargetPage ?: nav.pagerState.targetPage) == 2 &&
+                nav.pagerState.currentPage == 2 &&
+                nav.pagerState.settledPage == 2 &&
+                !nav.pagerState.isScrollInProgress
+        }
+    }
+    NotificationsScreen(
+        context = context,
+        cardRoundness = cardRoundness,
+        isActivePage = isNotificationPageActive,
+        onNavigateHome = onNavigateHome
+    )
+}
+
+/**
+ * Isolated App Drawer overlay: scopes `visibleApps`, `letterStarts`, `appDrawerSortMode`,
+ * rail focus, and drawer auto-scroll reads strictly to when the drawer is open, keeping
+ * [MainLauncher]'s root composable unsubscribed while on Home/Widgets/Notifications.
+ */
+@Composable
+private fun LauncherDrawerOverlay(
+    nav: LauncherNavigationState,
+    launcherVm: LauncherViewModel,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    anyModalOpen: Boolean
+) {
+    val context = LocalContext.current
+    val visibleApps = launcherVm.visibleApps
+    val letterStarts = launcherVm.letterStarts
+    var selectedDrawerIndex by nav.selectedDrawerIndexState
+    var drawerRailFocused by nav.drawerRailFocusedState
+    var drawerRailHoveredLetter by nav.drawerRailHoveredLetterState
+
+    // Keep the focused drawer card on screen. selectedDrawerIndex is observed with snapshotFlow
+    // so every D-pad step / T9 jump scrolls without recomposing this overlay.
+    LaunchedEffect(visibleApps.size) {
+        snapshotFlow { nav.selectedDrawerIndex }.collectLatest { currentIndex ->
+            if (visibleApps.isNotEmpty() && currentIndex in visibleApps.indices) {
+                val layoutInfo = listState.layoutInfo
+                val clearBottom = (layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding)
+                    .coerceAtLeast(0)
+                val selectedItem = layoutInfo.visibleItemsInfo.firstOrNull {
+                    it.index == currentIndex
+                }
+                if (selectedItem != null) {
+                    val itemEnd = selectedItem.offset + selectedItem.size
+                    if (selectedItem.offset < 0) {
+                        listState.scrollBy(selectedItem.offset.toFloat())
+                    } else if (itemEnd > clearBottom) {
+                        listState.scrollBy((itemEnd - clearBottom).toFloat())
+                    }
+                } else {
+                    val firstVisible = layoutInfo.visibleItemsInfo.firstOrNull()
+                    val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()
+                    if (lastVisible != null &&
+                        currentIndex > lastVisible.index &&
+                        currentIndex - lastVisible.index <= 2
+                    ) {
+                        // Use scrollBy so LazyColumn keeps item prefetching active on 1-row steps
+                        val delta = currentIndex - lastVisible.index
+                        val stepPx = lastVisible.size + layoutInfo.mainAxisItemSpacing
+                        val estimatedBottom = lastVisible.offset + lastVisible.size + delta * stepPx
+                        val scrollDelta = (estimatedBottom - clearBottom).toFloat()
+                        if (scrollDelta > 0f) {
+                            listState.scrollBy(scrollDelta)
+                        } else {
+                            listState.scrollToItem(
+                                index = currentIndex,
+                                scrollOffset = -(clearBottom - lastVisible.size).coerceAtLeast(0)
+                            )
+                        }
+                    } else if (firstVisible != null &&
+                        currentIndex < firstVisible.index &&
+                        firstVisible.index - currentIndex <= 2
+                    ) {
+                        val delta = firstVisible.index - currentIndex
+                        val stepPx = firstVisible.size + layoutInfo.mainAxisItemSpacing
+                        val scrollDelta = (firstVisible.offset - delta * stepPx).toFloat()
+                        if (scrollDelta < 0f) {
+                            listState.scrollBy(scrollDelta)
+                        } else {
+                            listState.scrollToItem(currentIndex)
+                        }
+                    } else {
+                        listState.scrollToItem(currentIndex)
+                    }
+                }
+            }
+        }
+    }
+
+    val currentVisibleApps by rememberUpdatedState(visibleApps)
+    val drawerIndexProvider = remember(nav) { { nav.selectedDrawerIndex } }
+    val currentLetterStarts by rememberUpdatedState(letterStarts)
+    val onDrawerOptionsClick = remember(launcherVm, nav) {
+        {
+            currentVisibleApps.getOrNull(nav.selectedDrawerIndex)?.let { app ->
+                nav.activeModal = ActiveModal.AppAction(app)
+            }
+            Unit
+        }
+    }
+    val onDrawerCycleSortClick = remember(context, launcherVm) {
+        {
+            val nextMode = launcherVm.cycleAppDrawerSortMode()
+            SoundEffectManager.play(context, SoundEffect.CLICK)
+            Toast.makeText(context, "♡ Sorted: ${nextMode.toastName}", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val onDrawerAppClick = remember(context, launcherVm) {
+        { app: LauncherApp ->
+            selectedDrawerIndex =
+                currentVisibleApps.indexOfFirst { it.componentKey == app.componentKey }
+            launcherVm.recordAppLaunch(app.packageName)
+            J2meGameRepository.launchLauncherApp(context, app)
+            Unit
+        }
+    }
+    val onDrawerAppLongClick = remember(nav) {
+        { app: LauncherApp ->
+            selectedDrawerIndex =
+                currentVisibleApps.indexOfFirst { it.componentKey == app.componentKey }
+            nav.activeModal = ActiveModal.AppAction(app)
+        }
+    }
+    val onDrawerBackToHome = remember(nav) {
+        {
+            drawerRailFocused = false
+            nav.drawerOpen = false
+        }
+    }
+    val onDrawerLetterTap = remember(scope, listState) {
+        { letter: Char ->
+            drawerRailHoveredLetter = letter
+            val apps = currentVisibleApps
+            val starts = currentLetterStarts
+            val target = starts[letter]
+                ?: starts.entries.firstOrNull { it.key > letter }?.value
+                ?: (apps.size - 1)
+            if (target >= 0 && apps.isNotEmpty()) {
+                selectedDrawerIndex = target
+                scope.launch { listState.scrollToItem(target) }
+            }
+        }
+    }
+
+    AppDrawerScreen(
+        visibleApps = visibleApps,
+        selectedDrawerIndex = drawerIndexProvider,
+        letterStarts = letterStarts,
+        isRailFocused = drawerRailFocused,
+        hoveredRailLetter = drawerRailHoveredLetter,
+        sortMode = launcherVm.appDrawerSortMode,
+        listState = listState,
+        onOptionsClick = onDrawerOptionsClick,
+        onCycleSortClick = onDrawerCycleSortClick,
+        onAppClick = onDrawerAppClick,
+        onAppLongClick = onDrawerAppLongClick,
+        onBackToHome = onDrawerBackToHome,
+        isModalOpen = anyModalOpen,
+        onLetterTap = onDrawerLetterTap
+    )
 }
