@@ -67,12 +67,13 @@ Understanding how Mochibun evolved explains why specific patterns exist today:
 10. **v2.9.0 (Freeform Scrapbook Widgets Page):**
   - Widgets Page (Page 0) is now a freeform canvas (`core/widget/WidgetCanvasLayout.kt`) with a D-pad Arrange Mode (`*` or hold `OK`) to Move, Resize, and Layer/Overlap cards.
   - Added per-widget scrapbook deco (washi tape, corner tape, puffy bow/heart) and standalone canvas stickers (puffy vectors + 1-bit Docomo glyphs) in `ui/components/WidgetDecorations.kt`, a ruled Sticky Note card (`KEY_STICKY_NOTE_ENABLED` / `KEY_STICKY_NOTE_TEXT`, synced with Quick Memo), MiniDisc Now Playing and candy-block System Monitor skins, and 3 collage presets + 2 saveable custom preset slots persisted by `WidgetRepository`.
-11. **v2.10.0 – v2.10.2 (BLE Companion, Custom Die-Cut Stickers, Purikura Stamps, Hook & Perf Polish):**
+11. **v2.10.0 – v2.10.2 (BLE Companion, Custom Die-Cut Stickers, Purikura Stamps, System Events & Memory Pass):**
   - `v2.10.0` (`versionCode = 27`): Added opt-in Mochiwalker BLE Companion GATT server (`pet/PetBleCompanionServer.kt`, `PetBleProtocol.kt`) for external ESP32-S3 e-paper keychains.
   - `v2.10.2` (`versionCode = 28`, rolling up `2.10.1` fixes):
-    - Moved interactive volume-to-media routing in `MochibunKeyHook` from `interceptKeyBeforeQueueing` to post-chord `interceptKeyBeforeDispatching` so stock `Vol Down + End/Power` screenshots work undisturbed; added 2-way Quick Memo ↔ Post-It sync, and made `isPetPillOpen` non-modal on Home (`HomeScreen`) so Favorites remain browsable during the Pet Pill timer.
-    - Added SAF/private-storage custom stickers with puffy white die-cut borders (`CustomStickerRepository`, `DieCutStickerProcessor`), pixel purikura corner deco stamps (`CornerDecoStamps`), non-Favorite Home `*`-hold Manner Mode toast (`KeitaiMannerModeToast`), and `showCellularStatusIcon` SystemUI toggle (`StatusBarHooks`).
-    - Isolated Home D-pad focus providers/animations across `MainLauncher`, `HomeScreen`, and `KaomojiWheel`, and added caching/diffing in `CursorOverlayView`, `RootTouchInjector`, and `LidLedAnimationRepository`.
+    - Moved interactive volume-to-media routing in `MochibunKeyHook` from `interceptKeyBeforeQueueing` to post-chord `interceptKeyBeforeDispatching` so stock `Vol Down + End/Power` screenshots work undisturbed (`KeyCombinationBridgeTest`); added 2-way Quick Memo ↔ Post-It sync, and made `isPetPillOpen` non-modal on Home (`HomeScreen`) so Favorites remain browsable during the Pet Pill timer.
+    - Added SAF/private-storage custom stickers with puffy white die-cut borders (`CustomStickerRepository`, `DieCutStickerProcessor`), 16-stamp pixel Purikura corner deco picker (`CornerDecoStamps`), 6 Home Clock Styles (`HomeClockStyles.kt` + `AppearanceSettingsScreen`), `showCellularStatusIcon` SystemUI toggle (`StatusBarHooks`), and Support links in `AboutMochibunScreen`.
+    - Added system-wide `*`-hold Manner Mode (`MannerModeController` + `MochibunKeyHook` `ACTION_MANNER_MODE_TRIGGER` + `KeitaiMannerModeToast`) and expanded Mochibunny speech to system events (`MascotEventCoordinator`: charger plugged in, low battery, music started, lid wake, manner mode, incoming notification).
+    - Completed 3-batch memory/R8/recomposition optimization pass: removed Coil/OkHttp in favor of native `ImageDecoder`/`BitmapFactory`, lazy 72 px drawer icons (`AppIconLoader` / `rememberAppIcon`), per-row `BitmapRegionDecoder` mascot strip cache (`MascotSpriteStore`), `ALPHA_8` `docomo_atlas` + `BitSet` (`DocomoPictogram`), flat UTF-8 `T9DictionaryEngine` byte buffers, tiered `UI_HIDDEN` / `RELEASE_DRAWER` memory trims (including stopped `ComposeView` disposal in `MainActivity`), and isolated Home/Pager/Notifications recomposition scopes.
 
 ---
 
@@ -81,7 +82,7 @@ Understanding how Mochibun evolved explains why specific patterns exist today:
 1. **Keep the launcher lightweight and responsive.** Measure before optimizing; never optimize on purely theoretical concerns.
 2. **Preserve existing behavior unless explicitly asked to change it.**
 3. **Prefer small, targeted, reviewable changes over large rewrites.**
-4. **Avoid unnecessary dependencies.** Runtime dependencies are intentionally restricted to Jetpack Compose / Material 3, `androidx.profileinstaller`, Coil 2 (`coil-compose` + `coil-gif`), `libsu`, `kaml`, and `kotlinx-serialization` (plus `robolectric` in `testImplementation`).
+4. **Avoid unnecessary dependencies.** Runtime dependencies are intentionally restricted to Jetpack Compose / Material 3, `androidx.profileinstaller`, `libsu`, `kaml`, and `kotlinx-serialization` (plus `junit` / `robolectric` in `testImplementation`). Coil/OkHttp is intentionally absent; image decoding uses Android's native `ImageDecoder` / `BitmapFactory`.
 5. **Never add WebViews** unless explicitly requested.
 6. **Avoid unnecessary animations, background work, polling, and allocations.**
 7. **Do not add unrequested features, redesign the UI, or replace working Compose architecture for stylistic reasons.**
@@ -105,14 +106,17 @@ Measured footprint on the AT-M120 (`v2.4.2` signed R8 release APK, `3.17 MiB` / 
 **Strict Prohibitions:**
 - **NEVER call `System.gc()`** or build "RAM cleaner" / aggressive cache-purging loops.
 - **NEVER use `Modifier.blur()`** or runtime GPU blur shaders (causes severe frame drops on the PowerVR GE8300).
-- **NEVER duplicate bitmaps** (e.g., mascot atlases, custom borders, or wallpapers) or instantiate new Coil `ImageLoader` instances. Always use the singleton bounded `ImageLoader` configured in `MochibunApp`.
-- **1 GB Device Tier Guard (`isOneGbClassDevice`):** Detected via total physical RAM `< 1.5 GB` (`ONE_GB_CLASS_RAM_BYTES = 1_500_000_000L`, deliberately *not* `ActivityManager.isLowRamDevice`, which 2 GB Go builds also report). On ~1 GB devices, Coil memory cache drops from 5% to 2.5%, GIF decoders are omitted (rendering frame 0), and Mochibunny sprite animations lock to frame 0.
+- **NEVER duplicate bitmaps** (e.g., mascot strips, custom borders, wallpapers, or app icons). Never reintroduce Coil/OkHttp; use Android's native `ImageDecoder` (API 28+) / `BitmapFactory` (API 27) and the shared bounded caches below.
+- **1 GB Device Tier Guard (`isOneGbClassDevice`):** Detected via total physical RAM `< 1.5 GB` (`ONE_GB_CLASS_RAM_BYTES = 1_500_000_000L`, deliberately *not* `ActivityManager.isLowRamDevice`, which 2 GB Go builds also report). On ~1 GB devices, animated cursor GIFs decode as still frames (`allowAnimated = false`), folder tilt nudge is disabled, and Mochibunny sprite animations lock to frame 0.
 - **Memory Trim Policy (`MemoryTrimPolicy.kt`):**
-  - `MemoryTrimTier.PICKER` (`MochibunApp.onTrimMemory`) evicts `IconPackManager.trimPickerCache()` (`4 MB` picker thumbnail LRU).
-  - `MemoryTrimTier.BACKGROUND` (`MochibunApp.onTrimMemory`) clears `NotificationTracker.clearCache()` and `RecentTasksManager.clearCache()`.
-  - `MemoryTrimTier.RELEASE_DRAWER` (`MainActivity.onTrimMemory` & `MochibunApp.onTrimMemory`) invokes `LauncherViewModel.releaseDrawerForMemory()` (dropping the full drawer list while keeping `earlyFavoriteApps` and calling `IconPackManager.retainOnly(favoriteComponentKeys)`), plus clears `MascotSpriteStore.clearCache()` and `clearDialogBitmapCaches()`; automatically reloaded on return via `restoreAfterMemoryRelease()` and on-demand decode.
+  - `MemoryTrimTier.PICKER` (`MochibunApp.onTrimMemory`) evicts `IconPackManager.trimPickerCache()` (`2 MB` picker thumbnail LRU + parsed icon pack XML).
+  - `MemoryTrimTier.UI_HIDDEN` (fires on `TRIM_MEMORY_UI_HIDDEN` or `TRIM_MEMORY_RUNNING_LOW` while launcher is hidden, and cumulated by `BACKGROUND`): evicts non-visible caches (`NotificationTracker.clearCache()`, `RecentTasksManager.clearCache()`, `CustomStickerRepository.clearCache()`, `J2meGameRepository.clearCache()`, `clearDialogBitmapCaches()`, `CustomCardBorderManager.clearCache()`).
+  - `MemoryTrimTier.RELEASE_DRAWER` (`MainActivity.onTrimMemory` & `MochibunApp.onTrimMemory`, firing on `TRIM_MEMORY_RUNNING_CRITICAL` while hidden or `TRIM_MEMORY_COMPLETE`): invokes `LauncherViewModel.releaseDrawerForMemory()` (dropping the full drawer list while keeping `earlyFavoriteApps` and calling `IconPackManager.retainOnly(favoriteComponentKeys)`), disposes the stopped `ComposeView` composition in `MainActivity` (`compositionDisposed = true`, recreated on `onStart`), and clears `MascotSpriteStore.clearCache()`, `MediaSessionTracker.clearArtworkCache()`, and `clearWallpaperOverlayCache()`. Everything reloads lazily on return via `restoreAfterMemoryRelease()` and on-demand decode.
 - **Bounded Asset & Bitmap Caches:**
-  - `IconPackManager`: Byte-weighted `LruCache`s (`8 MB` `appEntryCache` with $O(1)$ component-key replacement tracking via `activeAppCacheKeys`, `4 MB` `imageBitmapCache`); opaque 96px icons compacted to `RGB_565` via `BitmapUtils.compactIfOpaque()`.
+  - `IconPackManager` & `AppIconLoader`: App icons decode lazily at `APP_ICON_SIZE_PX = 72` via `rememberAppIcon` into byte-weighted `LruCache`s (`4 MB` `appIconCache` with $O(1)$ component-key replacement tracking via `activeAppCacheKeys`, `2 MB` `imageBitmapCache` for picker thumbnails); opaque icons compact to `RGB_565` via `BitmapUtils.compactIfOpaque()`.
+  - `MascotSpriteStore`: Decodes only the active mood row + active reaction row on demand via `BitmapRegionDecoder` into a 2-row `LruCache` (`MascotRowStrip`, frames capped at `<= 128 px`, ~512 KB–1.0 MB vs ~4.0 MB full sheet).
+  - `DocomoPictogram`: `docomo_atlas` backed by an `ALPHA_8` bitmap + compact `BitSet` (~25 KB CPU + ~25 KB GPU vs ~200 KB `ARGB_8888`).
+  - `T9DictionaryEngine`: Stores digit signatures and UTF-8 words in compact flat `ByteArray` buffers (`digitsBytes` / `wordsBytes`) with parallel `IntArray` offset tables, eliminating ~60k `String` heap objects.
   - `MediaSessionTracker`: Album art scaled to `ARTWORK_TARGET_PX = 160` (`RGB_565` for URI covers).
   - `RecentTasksManager` & `RecentsActivity`: Task snapshots downscaled crisp (nearest-neighbor) to `240 px` wide (`RGB_565`) + 32-entry `appMetaCache`; fallback icons clamped to `84 px` `RGB_565`.
   - `CustomMascotManager` / `CustomCardBorderManager` / `ThemeBundleManager`: Custom mascot atlas capped at `1.5 MB` (`<= 2048×2048`), custom 9-slice border capped at `512 KB` (`16–256 px`, single shared `ImageBitmap`), total `.mochibundle` ZIP decompression capped at `8 MB`.
@@ -196,18 +200,18 @@ Mochibun uses a cohesive **pastel retro-kawaii keitai** aesthetic built on Jetpa
         │   ├── RecentTasksManager.kt    # ActivityManager / dumpsys task & crisp RGB_565 snapshot loader
         │   └── TouchInteractionService.kt # SystemUI IOverviewProxy binder service
         └── one/crinklecod/mochibun/
-            ├── MochibunApp.kt     # Process entry point; initializes singletons, trim hooks & bounded Coil loader
+            ├── MochibunApp.kt     # Process entry point; initializes singletons, IO startup restores & trim hooks
             ├── core/
             │   ├── haptic/        # HapticManager (boundary & interaction buzz)
             │   ├── keypad/        # LauncherKeypadContracts (Home focus traversal, T9 state, PetPill/Pound math)
             │   ├── shell/         # RootOperations (QuickSwitch, system commands)
             │   ├── sound/         # SoundEffectManager (procedural 16-bit PCM SoundPool themes)
             │   ├── system/        # RootShell, RootTouchInjector, ClamshellManager, HallSwitchReader,
-            │   │                  # LidLedManager, TorchManager, KeyHookStatus, MemoryTrimPolicy,
-            │   │                  # MediaVolumeLockSync, CursorServiceWatchdog
+            │   │                  # LidLedManager, TorchManager, MannerModeController, KeyHookStatus,
+            │   │                  # MemoryTrimPolicy, MediaVolumeLockSync, CursorServiceWatchdog
             │   ├── util/          # BitmapUtils, ContextUtils, CursorPhysics, MochibunSystemActions
             │   └── widget/        # MochibunWidgetHost, WidgetFrame (D-pad widget traversal), WidgetLayoutMath,
-│                      # WidgetCanvasLayout (Page 0 freeform 16dp-grid placements, layers, presets)
+            │                      # WidgetCanvasLayout (Page 0 freeform 16dp-grid placements, layers, presets)
             ├── data/
             │   ├── ime/           # T9Keymap, T9DictionaryEngine, UserWordStats, UserWordStore, LearnedWordExtractor
             │   ├── model/         # LauncherModels, FavoriteFolder, FavoriteSlotItem, CardBorderStyle,
@@ -218,9 +222,9 @@ Mochibun uses a cohesive **pastel retro-kawaii keitai** aesthetic built on Jetpa
             │   │                  # QuickMemoPrefs, HomeContentPrefs, SystemAccessPrefs), CursorPreferences
             │   └── repository/    # ExternalThemeManager, ThemeBundleManager, BackupRestoreManager,
             │                      # IconPackManager, CustomMascotManager, CustomCardBorderManager,
-            │                      # HardwareRemapManager, LidLedAnimationRepository, KaomojiRepository,
-            │                      # J2meGameRepository, NotificationTracker, MediaSessionTracker,
-            │                      # TypographyManager, SystemFontSyncManager, WidgetRepository
+            │                      # CustomStickerRepository, HardwareRemapManager, LidLedAnimationRepository,
+            │                      # KaomojiRepository, J2meGameRepository, NotificationTracker,
+            │                      # MediaSessionTracker, TypographyManager, SystemFontSyncManager, WidgetRepository
             ├── pet/
             │   ├── PetLogic.kt         # Pure Kotlin rules, mood decay math, daily treat caps
             │   ├── PetManager.kt       # Atomic StateFlow<PetState> & serial IO persistence worker
@@ -246,7 +250,9 @@ Mochibun uses a cohesive **pastel retro-kawaii keitai** aesthetic built on Jetpa
             │   ├── LauncherKeyHandler.kt  # Contextual D-pad, T9, LSK/RSK, PetPill, Home & shortcut key routing
             │   ├── components/            # KeitaiLaceContainer, KawaiiCardMotifs, KeitaiCandidateStrip,
             │   │                          # KeitaiNavigationPills, SoftKeyPromptPill, KeitaiEffects,
-            │   │                          # DocomoPictogram, MochibunMascot, MascotSprites, MascotReaction,
+            │   │                          # AppIconLoader, DocomoPictogram, CornerDecoStamps,
+            │   │                          # DieCutStickerProcessor, HomeClockStyles, KeitaiMannerModeToast,
+            │   │                          # MochibunMascot, MascotSprites, MascotReaction, MascotEventCoordinator,
             │   │                          # PetActionPill, NowPlayingCard, SystemMonitorCard, QuickSettingsCard,
             │   │                          # PhotoFrameCard, AppWidgetHostCard, WidgetPage, SubDisplayTickerFeed,
             │   │                          # WallpaperOverlay, JumpNumberBadge, PixelSpray, Stickers
@@ -254,9 +260,10 @@ Mochibun uses a cohesive **pastel retro-kawaii keitai** aesthetic built on Jetpa
             │   │                          # AppActionDialog, FolderActionDialog, FavoriteFolderDialog,
             │   │                          # FolderTrayNavigation, FolderTiltNudge, CreateFavoriteFolderDialog,
             │   │                          # KaomojiWheel (IME-only), MochibunKeyGuideDialog, HardwareButtonsDialog,
-            │   │                          # ThemeBundleDialogs, WidgetDialogs, PhotoFrameActionDialog,
-            │   │                          # IconPickerDialog, IconPackSelectionDialog, HiddenAppsDialog,
-            │   │                          # LidLedColorPickerDialog, QuickSnippetsDialog, ResizeWithKeyboard
+            │   │                          # ThemeBundleDialogs, WidgetDialogs, WidgetCanvasDialogs,
+            │   │                          # PhotoFrameActionDialog, IconPickerDialog, IconPackSelectionDialog,
+            │   │                          # HiddenAppsDialog, LidLedColorPickerDialog, QuickSnippetsDialog,
+            │   │                          # ResizeWithKeyboard
             │   ├── overlay/               # CursorOverlayView (hardware-translated cursor sprite view)
             │   ├── screens/               # HomeScreen, AppDrawerScreen, NotificationsScreen, ThemeStudioDialog,
             │   │                          # SettingsHubScreen & settings/* (11 files incl. LidLedStudioScreen,
@@ -277,7 +284,8 @@ Mochibun uses a cohesive **pastel retro-kawaii keitai** aesthetic built on Jetpa
 ## 8. Detailed Subsystem Specifications (Do Not Break)
 
 ### A. Core Launcher, Widgets & Navigation (`MainActivity`, `MainLauncher`, `LauncherKeyHandler`, `WidgetPage`)
-- **3-Page Pager:** `0 = Widgets` (`QuickSettingsCard` 1×4 pill bar, `NowPlayingCard`, `SystemMonitorCard`, `PhotoFrameCard`, and hosted Android `AppWidget`s via `MochibunWidgetHost` / `WidgetFrame`), `1 = Home` (Welcome banner + optional `SubDisplayTickerFeed`, Clock/Date, Favorites card, Mochibunny mascot, bottom clouds, and `WallpaperOverlay`), `2 = Notifications`.
+- **3-Page Pager:** `0 = Widgets` (`QuickSettingsCard` 1×4 pill bar, `NowPlayingCard`, `SystemMonitorCard`, `PhotoFrameCard`, `StickyNote`, custom die-cut stickers, and hosted Android `AppWidget`s via `MochibunWidgetHost` / `WidgetFrame`), `1 = Home` (Welcome banner + optional `SubDisplayTickerFeed`, `HomeClockStyles` 6-face Clock/Date, Favorites card, Mochibunny mascot, bottom clouds, and `WallpaperOverlay`), `2 = Notifications`.
+- **Home Clock Styles (`HomeClockStyles.kt`):** Supports 6 minute-aligned (`ACTION_TIME_TICK`) faces configured in *Settings → Appearance* (`HomeClockStyle`: `PIXEL`, `FLIP_CLOCK`, `RETRO_LCD`, `DECO_BOW`, `ANALOG`, `MINIMAL`) and backed up via `BackupRestoreManager`.
 - **Sub-Display Ticker & Quick Memo (`SubDisplayTickerFeed.kt`, `QuickMemoDialog.kt`):**
   - **Quick Memo slots:** 5 slots (`QUICK_MEMO_SLOT_COUNT`, 140 chars each). Slot 1 keeps the legacy `pref_quick_memo_text` key (so pre-slot memos read back as slot 1); slots 2–5 use `pref_quick_memo_text_<n>`, plus `pref_quick_memo_pinned_slot` / `pref_quick_memo_last_opened_slot`. In `QuickMemoDialog`, D-pad Up from the text opens the slot bar (`[1★] [2•] …`, rendered with `1.dp` unselected pill borders and a `•` dot on non-blank unpinned slots): Left/Right or digits `1`–`5` switch (saving the draft), Center or `*` pins. Digits only switch slots while the bar is focused, never while typing. The editor draws faint `1.dp` horizontal notebook lines behind the text (`drawBehind`) and swaps the helper prompt between `↑ slots` (editor focused) and `Center: Pin ★ • Back: Close` (slot bar focused). The ticker shows the pinned slot, else the first non-blank slot. Slots and the pinned slot are included in backups (`quick_memo`).
   - `GreetingMarquee` renders a 3 Hz stepped marquee inside `WelcomeHomeBanner` (showing pinned Quick Memo up to 140 chars, now playing, unread notification count, next alarm, daily steps via one-shot `TYPE_STEP_COUNTER` on resume, battery, and weekday-seeded cozy fortunes), with optional dark sub-OLED styling (`pref_sub_display_ticker_dark`).
@@ -295,7 +303,7 @@ Mochibun uses a cohesive **pastel retro-kawaii keitai** aesthetic built on Jetpa
   - **LSK (`KEYCODE_APP_SWITCH` / scan 580 / `KEYCODE_MENU`) & RSK (`KEYCODE_BACK`):** Gated by `pref_soft_key_nav_enabled` (mirrored to `Settings.Global` `mochibun_soft_key_nav_enabled` with a 2 s cache in `MochibunKeyHook`). On Home (Page 1), LSK tap jumps left to Widgets (Page 0), LSK (`KEYCODE_APP_SWITCH`/scan 580) hold (~400 ms) opens `RecentsActivity`, and RSK jumps right to Notifications (Page 2). On side pages, Back returns to Home. In App Drawer, LSK opens `AppActionDialog` for the focused app and RSK cycles sort mode without closing the drawer (when Soft-Key Nav is off, Back closes the drawer normally). In third-party apps, both pass through untouched to the OS.
   - **Physical `HOME` key (scan codes 172 & 102):** Short press returns to Home (or opens App Drawer if already on Home). Holding `HOME` (~400 ms) toggles the Quick Settings shade open/closed. `MochibunKeyHook` tracks `isHomePressedOnMochibun` and swallows `ACTION_UP` so `PhoneWindowManager` never collapses system panels or broadcasts `closeSystemDialogs()` on release.
   - **`0` key:** Holding on Home toggles the hardware flashlight via `TorchManager` (synced with Android's `TorchCallback` so Quick Settings toggles never desync state).
-  - **`*` key:** Context actions for current focus on press; repeat toggles ringer mode (Normal / Vibrate).
+  - **`*` key:** Context actions for current focus on press; long-press/hold toggles ringer mode via `MannerModeController` (`Normal / Vibrate / Silent`, also triggered system-wide by `MochibunKeyHook` via `ACTION_MANNER_MODE_TRIGGER` when `*` is not custom-remapped or actively typing in IME).
   - **`#` key:** Fixed Kaomoji trigger constant (`matchesKaomojiTrigger`). Holding (~400 ms) on Home opens `QuickMemoDialog` (`ActiveModal.QuickMemo`); short tap opens Launcher Menu (`openLauncherMenu()`). The global radial Kaomoji Wheel opens on `#` hold while typing inside `MochibunImeService`.
   - **`F4` / Cursor Toggle Key:** `F4` (scan code 62) always toggles `VirtualCursorService`. An optional secondary **Cursor Toggle Key** (`F4` / `Menu` / `Search` / `Camera` / `*` in `CursorPreferences.TOGGLE_KEY_OPTIONS`) is mirrored to `Settings.Global` `mochibun_cursor_toggle_keycode` (2 s cache in hook) and matched via `MochibunSystemActions.isCursorToggleKey`. `*` never toggles the cursor while the IME is actively typing (`InputArbiter.updateInputActive` pushes `ACTION_INPUT_ACTIVE_CHANGED` to the hook only when `*` is selected as the toggle key).
 
@@ -336,9 +344,10 @@ Mochibun uses a cohesive **pastel retro-kawaii keitai** aesthetic built on Jetpa
   2. Clearing notifications via `NotificationTracker.cancelAllNotifications()` (`>= 1` cleared).
   3. Plugging in power via `ChargerPlugTracker` (initial sticky broadcast is baseline only).
 - **In-Home Pet Pill (`PetActionPill.kt`):** Rendered inline on Home via `ActiveModal.PetPill` (not a dialog). `LauncherKeyHandler.handlePetPillKey` captures Left/Right, Center (on release), `1`–`3`, and Back while swallowing other Home keys; auto-dismisses on tap outside or 4 s idle. Uses `softGlowFocus(bringIntoView = false)` so focus never scrolls the Home `HorizontalPager`, while `isHomeVisible` keeps mascot bobbing/glow alive.
-- **Shared Sprite Atlas (`MascotSpriteStore`):**
-  - Holds **exactly one** decoded `ImageBitmap` app-wide: 8 animation rows (`idle`, `talk`, `happy`, `hungry`, `sulky`, `sleepy`, `eat`, `pet`) × 1–16 frames. Built-in `R.drawable.mochibunny_atlas` (`1024 × 2048`) decodes at `inSampleSize = 2` (~2 MB).
+- **Shared Sprite Rows (`MascotSpriteStore`) & System-Event Speech (`MascotEventCoordinator`):**
+  - Decodes only the active mood row + active reaction row on demand via `BitmapRegionDecoder` into a 2-row `LruCache` (`MascotRowStrip`, frames capped at `<= 128 px`, ~512 KB–1.0 MB vs ~4.0 MB full sheet) across 8 animation rows (`idle`, `talk`, `happy`, `hungry`, `sulky`, `sleepy`, `eat`, `pet`) × 1–16 frames.
   - Driven on Home by a single 4 Hz `rememberKeitaiStep` (`TICK_WRAP = 720720`), read only during layout/draw phases. Reactions (`eat`, `pet`, `talk`) play twice (2 s) before returning to the mood's resting row.
+  - `MascotEventCoordinator` drives automatic Home speech reactions for `CHARGER_PLUGGED_IN`, `LOW_BATTERY` (hysteresis `< 20%` / `> 25%`), `MUSIC_STARTED`, `LID_WAKE` (gated by 4 s wake settle window after >= 2 min sleep), `MANNER_MODE_ON`, and `INCOMING_NOTIFICATION`, guarded by per-event (`45 s`) and global (`8 s`) cooldowns and active-interaction suppression.
   - Custom user atlases (`filesDir/custom_mascot_atlas.png`) are validated before decoding via `MascotAtlasValidator` (PNG header + `inJustDecodeBounds`, `16–256 px` frames, `<= 2048 × 2048`, `<= 1.5 MB`) and can be bundled inside `.mochibundle` / `.mochibun` archives as `mascot_atlas.png`.
 
 ### F. Themes, Borders, Fonts, Icons & Backups (`data/repository/`)

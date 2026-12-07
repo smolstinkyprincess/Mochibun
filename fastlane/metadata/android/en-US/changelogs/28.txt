@@ -1,5 +1,6 @@
 Mochibun v2.10.2 ♡
-- Custom Stickers & Purikura Stamps: Import puffy die-cut stickers to Widgets and pin 16 pixel corner stamps to cards.
-- System-Wide Manner Mode & Clock Styles: Hold * outside typing to cycle Ring/Vibrate/Silent, and customize your Home clock style.
-- Quick Memo, Pet Pill & Status Bar: Sync memos to Post-Its, browse Favorites during the Pet Pill timer, and toggle the cellular icon.
-- Fixed Vol Down + End/Power screenshots and cut RAM use by ~30%.
+- Custom Stickers & 16 Purikura Stamps for Widgets & cards.
+- 6 Home Clock Styles, system-wide * hold Manner Mode & cellular icon toggle.
+- Mochibunny reacts to system events, Pet Pill keeps Favorites browsable & About support links.
+- Quick Memo <-> Post-It sync & Vol Down + End/Power screenshot fix.
+- ~30% lower RAM use via native decoding, per-row mascot strips & deeper memory trims.

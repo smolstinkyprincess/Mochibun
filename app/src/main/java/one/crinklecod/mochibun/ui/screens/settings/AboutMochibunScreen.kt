@@ -353,7 +353,6 @@ internal fun AboutMochibunScreen(
                 ) {
                     SettingsInfoRow(label = "License", value = "Apache 2.0 License")
                     SettingsInfoRow(label = "Root Bridge", value = "libsu:core daemon")
-                    SettingsInfoRow(label = "Image Loader", value = "Coil (GIF & Bitmap)")
                     SettingsInfoRow(label = "YAML Parser", value = "kaml")
                     SettingsInfoRow(label = "Typography", value = "MaruMinya (マルミーニャ)")
                     SettingsInfoRow(label = "Pictograms", value = "og-emoji-font")
