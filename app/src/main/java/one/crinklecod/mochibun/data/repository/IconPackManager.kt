@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.content.res.XmlResourceParser
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.Log
@@ -140,7 +141,9 @@ object IconPackManager {
             lastLoadedPackageName = null
             kawaiiInstalled = null
             kawaiiContext = null
-            imageBitmapCache.evictAll()
+            synchronized(imageBitmapCache) {
+                imageBitmapCache.evictAll()
+            }
             drawableResIdCache.clear()
             activeAppCacheKeys.clear()
             synchronized(appIconCache) {
@@ -449,6 +452,9 @@ object IconPackManager {
             Log.w(TAG, "Error parsing appfilter.xml from $iconPackPackage: ${e.message}")
         } finally {
             try {
+                (parser as? XmlResourceParser)?.close()
+            } catch (_: Exception) {}
+            try {
                 inputStream?.close()
             } catch (_: java.io.IOException) {}
         }
@@ -495,6 +501,9 @@ object IconPackManager {
         } catch (e: Exception) {
             Log.w(TAG, "Error parsing drawable.xml from $iconPackPackage: ${e.message}")
         } finally {
+            try {
+                (parser as? XmlResourceParser)?.close()
+            } catch (_: Exception) {}
             try {
                 inputStream?.close()
             } catch (_: java.io.IOException) {}

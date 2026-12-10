@@ -156,14 +156,21 @@ class KaomojiWheelState(
                     clipIndex = clipWedgeIndex
                 }
             } else {
-                categoryIndex = value
+                categoryIndex = if (categories.isNotEmpty()) {
+                    value.coerceIn(0, categories.lastIndex)
+                } else {
+                    0
+                }
                 itemIndex = 0
             }
         }
 
+    val currentCategory: KaomojiCategory?
+        get() = categories.getOrNull(categoryIndex) ?: categories.firstOrNull()
+
     val currentKaomoji: String
         get() {
-            val c = categories[categoryIndex]
+            val c = currentCategory ?: return ""
             return c.items.getOrElse(itemIndex) { c.items.firstOrNull() ?: "" }
         }
 
@@ -262,7 +269,7 @@ class KaomojiWheelState(
     fun selectItem(index: Int): Boolean = when (mode) {
         WheelMode.KAOMOJI,
         WheelMode.EMOJI -> {
-            val items = categories[categoryIndex].items
+            val items = currentCategory?.items.orEmpty()
             if (index !in items.indices) false
             else {
                 itemIndex = index
@@ -275,10 +282,10 @@ class KaomojiWheelState(
     fun stepItem(delta: Int): Boolean = when (mode) {
         WheelMode.KAOMOJI,
         WheelMode.EMOJI -> {
-            val count = categories[categoryIndex].items.size
+            val count = currentCategory?.items?.size ?: 0
             if (count == 0) false
             else {
-                itemIndex = (itemIndex + delta + count) % count
+                itemIndex = Math.floorMod(itemIndex + delta, count)
                 true
             }
         }
@@ -295,7 +302,7 @@ class KaomojiWheelState(
     fun stepClip(delta: Int): Boolean {
         val count = clipEntries.size
         if (count <= 1) return false
-        clipIndex = (clipIndex + delta + count) % count
+        clipIndex = Math.floorMod(clipIndex + delta, count)
         clipWedgeIndex = clipIndex.coerceIn(0, ClipboardRingRepository.MAX_RING_PETALS - 1)
         return true
     }
@@ -1159,7 +1166,7 @@ private fun KaomojiWheelHubContent(
     val isEmojiMode = state.mode == WheelMode.EMOJI
     val isItemStage = state.stage == WheelStage.ITEM
     val categories = state.categories
-    val currentCategory = categories[state.categoryIndex]
+    val currentCategory = state.currentCategory
     val currentKaomoji = state.currentKaomoji
     val clipEntries = state.clipEntries
     val currentClip = state.currentClip
@@ -1169,7 +1176,7 @@ private fun KaomojiWheelHubContent(
         verticalArrangement = Arrangement.Center
     ) {
         when {
-            !isClipMode && isItemStage -> {
+            !isClipMode && isItemStage && currentCategory != null -> {
                 val isWideKaomoji = !isEmojiMode && currentKaomoji.length > 13
                 val displayedKaomoji = rememberSteppedTickerText(
                     text = currentKaomoji,
@@ -1210,7 +1217,7 @@ private fun KaomojiWheelHubContent(
                     modifier = Modifier.padding(top = 1.dp)
                 )
             }
-            !isClipMode -> {
+            !isClipMode && currentCategory != null -> {
                 Text(
                     text = "♥ ${currentCategory.shortLabel} ♥",
                     fontSize = 10.sp,

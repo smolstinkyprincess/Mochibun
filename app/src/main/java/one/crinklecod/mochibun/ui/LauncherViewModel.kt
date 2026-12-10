@@ -25,6 +25,7 @@ import one.crinklecod.mochibun.data.repository.J2meGameRepository
 import one.crinklecod.mochibun.ui.components.MascotEventCoordinator
 import one.crinklecod.mochibun.ui.screens.firstLetterOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -578,6 +579,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     // ── Wallpaper Management ──────────────────────────────────────────────────
+    private var wallpaperLoadJob: Job? = null
+
     fun setWallpaper(uri: Uri?) {
         wallpaperUri = uri
         PreferencesManager.setWallpaperUri(context, uri?.toString())
@@ -585,6 +588,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resetWallpaper() {
+        wallpaperLoadJob?.cancel()
+        wallpaperLoadJob = null
         wallpaperUri = null
         wallpaperBitmap = null
         PreferencesManager.setWallpaperUri(context, null)
@@ -600,7 +605,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         val uri = PreferencesManager.getWallpaperUri(context)?.let(Uri::parse)
         wallpaperUri = uri
-        if (uri != null) loadWallpaper(uri) else wallpaperBitmap = null
+        if (uri != null) {
+            loadWallpaper(uri)
+        } else {
+            wallpaperLoadJob?.cancel()
+            wallpaperLoadJob = null
+            wallpaperBitmap = null
+        }
         iconRefreshKey++
         folderIconRefreshKey++
         apps = emptyList()
@@ -609,13 +620,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun loadWallpaper(uri: Uri?) {
+        wallpaperLoadJob?.cancel()
+        wallpaperLoadJob = null
         if (uri == null) {
             wallpaperBitmap = null
             return
         }
-        viewModelScope.launch {
-            wallpaperBitmap = withContext(Dispatchers.IO) {
+        wallpaperLoadJob = viewModelScope.launch {
+            val decoded = withContext(Dispatchers.IO) {
                 loadWallpaperBitmap(context, uri)
+            }
+            if (wallpaperUri == uri) {
+                wallpaperBitmap = decoded
             }
         }
     }

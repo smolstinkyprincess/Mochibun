@@ -148,12 +148,12 @@ object CustomStickerRepository {
         val file = stickerFile(context, sticker) ?: return null
         if (!file.isFile) return null
         val decoded = try {
-            val opts = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            BitmapFactory.decodeFile(file.absolutePath, opts)
+            decodeBoundedStickerBitmap(file)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to decode custom sticker ${sticker.id}", e)
+            null
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "OOM decoding custom sticker ${sticker.id}", e)
             null
         } ?: return null
 
@@ -161,6 +161,9 @@ object CustomStickerRepository {
             DieCutStickerProcessor.bakeDieCutBitmap(decoded)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to bake die-cut border for ${sticker.id}", e)
+            null
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "OOM baking die-cut border for ${sticker.id}", e)
             null
         } finally {
             decoded.recycle()

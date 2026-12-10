@@ -1,0 +1,5 @@
+Mochibun v2.10.4 ♡
+- Emoji mode in the # Kaomoji Wheel with a high-contrast header pill.
+- Smooth keitai transitions for the App Drawer, Home pages, Recents, and charging sparkles.
+- Procedural card borders on Recents task cards & fixed Resume Last App launch.
+- Hardened lifecycle, cursor/wallpaper loading, font import safety, Recents drag-to-dismiss, and OOM guards.

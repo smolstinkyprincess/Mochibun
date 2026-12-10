@@ -439,32 +439,80 @@ object TypographyManager {
         }
     }
 
+    private const val MAX_IMPORT_FONT_BYTES = 16L * 1024L * 1024L
+
+    internal fun sanitizeImportedFontFileName(raw: String?, nowMs: Long = System.currentTimeMillis()): String {
+        val baseName = raw
+            ?.replace('\\', '/')
+            ?.substringAfterLast('/')
+            ?.filterNot { it.isISOControl() }
+            ?.trim()
+            .orEmpty()
+        val cleaned = baseName
+            .replace(Regex("[^A-Za-z0-9._\\- ]"), "_")
+            .trim('.', ' ')
+        val fallback = "font_$nowMs.ttf"
+        if (cleaned.isBlank() || cleaned == "." || cleaned == "..") return fallback
+        val ext = cleaned.substringAfterLast('.', "").lowercase()
+        val finalExt = if (ext in setOf("ttf", "otf", "ttc")) ext else "ttf"
+        val rawStem = if (cleaned.contains('.')) cleaned.substringBeforeLast('.') else cleaned
+        val safeStem = rawStem.trim('.', ' ').ifBlank { "font_$nowMs" }.take(80 - finalExt.length - 1)
+        return "$safeStem.$finalExt"
+    }
+
     fun importFont(context: Context, uri: Uri): Boolean {
+        var staged: File? = null
         return try {
             val resolver = context.contentResolver
-            var fileName: String? = null
+            var rawName: String? = null
             resolver.query(uri, null, null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIdx >= 0) fileName = cursor.getString(nameIdx)
+                    if (nameIdx >= 0) rawName = cursor.getString(nameIdx)
                 }
             }
-            if (fileName.isNullOrBlank()) {
-                fileName = "font_${System.currentTimeMillis()}.ttf"
+            val safeFileName = sanitizeImportedFontFileName(rawName)
+            val targetDir = getFontsDirectory(context)
+            val destFile = File(targetDir, safeFileName)
+            val targetCanonical = targetDir.canonicalPath
+            if (!destFile.canonicalPath.startsWith("$targetCanonical${File.separator}")) {
+                Log.w(TAG, "Rejected unsafe font import path: $safeFileName")
+                return false
             }
 
-            val targetDir = getFontsDirectory(context)
-            val destFile = File(targetDir, fileName!!)
-            resolver.openInputStream(uri)?.use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output)
+            val inputStream = resolver.openInputStream(uri) ?: return false
+            val tmp = File(targetDir, "$safeFileName.tmp")
+            staged = tmp
+            var totalBytes = 0L
+            inputStream.use { input ->
+                tmp.outputStream().use { output ->
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        totalBytes += read
+                        if (totalBytes > MAX_IMPORT_FONT_BYTES) {
+                            Log.w(TAG, "Rejected oversized font import (> $MAX_IMPORT_FONT_BYTES bytes)")
+                            return false
+                        }
+                        output.write(buf, 0, read)
+                    }
+                    output.flush()
                 }
             }
+            if (totalBytes <= 0L) return false
+            if (!tmp.renameTo(destFile)) {
+                tmp.copyTo(destFile, overwrite = true)
+                tmp.delete()
+            }
+            staged = null
             scanFonts(context)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to import font: $uri", e)
             false
+        } finally {
+            staged?.delete()
         }
     }
 

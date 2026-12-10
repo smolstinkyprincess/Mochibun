@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import one.crinklecod.mochibun.BuildConfig
@@ -88,6 +89,8 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
 
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var currentLoadJob: Job? = null
+    @Volatile
+    private var isReleased = false
     private var currentDrawable: Drawable? = null
     private var defaultCursorBitmap: Bitmap? = null
     private var clickFeedbackAnimator: ValueAnimator? = null
@@ -256,10 +259,11 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
         targetPx: Int,
         allowAnimated: Boolean
     ): Drawable {
+        val filePath = uri?.path
         val source = when {
             uri == null -> ImageDecoder.createSource(appContext.resources, R.drawable.cursor)
-            uri.scheme == "file" && !uri.path.isNullOrEmpty() ->
-                ImageDecoder.createSource(File(uri.path!!))
+            uri.scheme == "file" && !filePath.isNullOrEmpty() ->
+                ImageDecoder.createSource(File(filePath))
             else -> ImageDecoder.createSource(appContext.contentResolver, uri)
         }
         val headerListener = ImageDecoder.OnHeaderDecodedListener { decoder, info, _ ->
@@ -325,8 +329,9 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
     }
 
     private fun openUriStream(appContext: Context, uri: Uri): BufferedInputStream? {
-        val raw = if (uri.scheme == "file" && !uri.path.isNullOrEmpty()) {
-            FileInputStream(File(uri.path!!))
+        val filePath = uri.path
+        val raw = if (uri.scheme == "file" && !filePath.isNullOrEmpty()) {
+            FileInputStream(File(filePath))
         } else {
             appContext.contentResolver.openInputStream(uri)
         } ?: return null
@@ -334,6 +339,7 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
     }
 
     private fun applyCursorDrawable(drawable: Drawable) {
+        if (isReleased) return
         if (BuildConfig.DEBUG) Log.d(TAG, "applyCursorDrawable: loaded ${drawable::class.java.name}, isAnimatable=${drawable is Animatable}, isOverlayVisible=$isOverlayVisible")
         (currentDrawable as? Animatable)?.stop()
 
@@ -361,6 +367,7 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
     }
 
     private fun applyProgrammaticFallback() {
+        if (isReleased) return
         (currentDrawable as? Animatable)?.stop()
         val bitmap = getDefaultCursorBitmap()
         val bitmapDrawable = BitmapDrawable(context.resources, bitmap).apply {
@@ -496,10 +503,12 @@ class CursorOverlayView(context: Context) : FrameLayout(context) {
      * Teardown cleanup to eliminate memory leaks.
      */
     fun release() {
+        isReleased = true
         clickFeedbackAnimator?.cancel()
         clickFeedbackAnimator = null
         currentLoadJob?.cancel()
         currentLoadJob = null
+        loadScope.cancel()
         hasRequestedAsset = false
         lastRequestedUri = null
         lastRequestedSizePx = -1

@@ -70,7 +70,8 @@ class RecentTasksManager(context: Context) {
     private val appContext = context.applicationContext
     private val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     private val packageManager = appContext.packageManager
-    val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val ioScope: CoroutineScope
+        get() = sharedIoScope
 
     /**
      * Fetches up to maxNum recent tasks using ActivityManager, with root fallback for Android 12
@@ -128,8 +129,8 @@ class RecentTasksManager(context: Context) {
                     // Downscaled snapshot thumbnail to protect 1.8GB RAM budget
                     val thumbnailBitmap = getTaskThumbnail(taskId)
 
-                    // Assign coordinated pastel tint index based on package hash
-                    val tintIndex = (Math.abs(pkgName.hashCode())) % 4
+                    // Assign coordinated pastel tint index based on package hash (non-negative even for Int.MIN_VALUE)
+                    val tintIndex = computeTaskTintIndex(pkgName)
 
                     Log.d(TAG, "Added task to recents: id=$taskId, title=$title, pkg=$pkgName, component=$component")
 
@@ -430,7 +431,7 @@ class RecentTasksManager(context: Context) {
                         val title = cachedMeta?.label ?: currentPkg
                         val iconBitmap = cachedMeta?.iconBitmap
                         val thumbnailBitmap = getTaskThumbnail(currentTaskId)
-                        val tintIndex = (Math.abs(currentPkg.hashCode())) % 4
+                        val tintIndex = computeTaskTintIndex(currentPkg)
 
                         val baseIntent = if (currentCmp.isNotEmpty() && currentCmp.contains("/")) {
                             val parts = currentCmp.split("/")
@@ -856,6 +857,12 @@ class RecentTasksManager(context: Context) {
         private val PKG_REGEX = Regex("pkg=([a-zA-Z0-9._]+)")
 
         private val appMetaCache = LruCache<String, CachedAppTaskMeta>(32)
+
+        /** Shared process-level IO scope so short-lived instances never leak uncancelled SupervisorJobs. */
+        private val sharedIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        internal fun computeTaskTintIndex(packageName: String, tintCount: Int = 4): Int =
+            (packageName.hashCode() and 0x7FFFFFFF) % tintCount.coerceAtLeast(1)
 
         fun clearCache() {
             synchronized(appMetaCache) {

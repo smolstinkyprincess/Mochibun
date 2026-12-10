@@ -305,14 +305,14 @@ internal fun PermissionsRootSettingsScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            context.unregisterReceiver(hookStatusReceiver)
+            runCatching { context.unregisterReceiver(hookStatusReceiver) }
         }
     }
 
     fun launchSettings(intent: Intent) {
         try {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: android.content.ActivityNotFoundException) {
+        } catch (_: Exception) {
             Toast.makeText(context, "Android settings page is unavailable.", Toast.LENGTH_SHORT).show()
         }
     }

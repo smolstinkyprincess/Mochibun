@@ -280,10 +280,14 @@ fun MainLauncher(
     val wallpaperPicker =
         rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (e: SecurityException) {
+                    android.util.Log.w("MainLauncher", "No persistable permission for wallpaper $uri", e)
+                } catch (_: Exception) {}
                 launcherVm.setWallpaper(uri)
             }
         }
@@ -1109,9 +1113,10 @@ fun MainLauncher(
                 }
             }
 
-            if (shouldDisplayMannerModeToast(mannerModeToast, isHomeScreenActive)) {
+            val activeMannerToast = mannerModeToast
+            if (activeMannerToast != null && shouldDisplayMannerModeToast(activeMannerToast, isHomeScreenActive)) {
                 KeitaiMannerModeToastPill(
-                    ringerMode = mannerModeToast!!.ringerMode,
+                    ringerMode = activeMannerToast.ringerMode,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(start = 14.dp, end = 14.dp, bottom = 60.dp)

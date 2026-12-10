@@ -895,12 +895,16 @@ internal class LauncherKeyHandler(
             )
             when (val holdAction = config.longPressAction) {
                 is ActionType.LaunchApp -> {
-                    actions.recordAppLaunch(holdAction.packageName)
                     val launchIntent = context.packageManager.getLaunchIntentForPackage(holdAction.packageName)
                     if (launchIntent != null) {
-                        performBoundaryHaptic(context)
-                        context.startActivity(launchIntent)
-                        return true
+                        try {
+                            performBoundaryHaptic(context)
+                            context.startActivity(launchIntent)
+                            actions.recordAppLaunch(holdAction.packageName)
+                            return true
+                        } catch (e: Exception) {
+                            Log.w("LauncherKeyHandler", "Failed to launch ${holdAction.packageName}", e)
+                        }
                     }
                 }
                 is ActionType.ToggleFlashlight -> {

@@ -127,6 +127,14 @@ private val TASK_TINTS = listOf(
     )
 )
 
+internal const val RECENTS_DRAG_RELEASE_DISMISS_PX = -180f
+
+internal fun resolveTaskTintIndex(tintIndex: Int, size: Int): Int =
+    Math.floorMod(tintIndex, size.coerceAtLeast(1))
+
+internal fun shouldDismissOnDragStop(offsetY: Float, isAlreadyDismissing: Boolean): Boolean =
+    isAlreadyDismissing || offsetY <= RECENTS_DRAG_RELEASE_DISMISS_PX
+
 /**
  * Overlay activity displaying recent apps in a kawaii horizontal card carousel.
  * Faithfully matches Mochibun's reference styling and Chinoe AT-M120 D-pad constraints.
@@ -276,11 +284,14 @@ fun RecentsScreen(
     val dismissTaskAt: (RecentTaskInfo) -> Unit = { task ->
         val dismissedId = task.taskId
         val pkg = task.packageName
-        tasks = tasks.filter { it.taskId != dismissedId }
+        val remaining = tasks.filter { it.taskId != dismissedId }
+        tasks = remaining
+        selectedTaskIndex = selectedTaskIndex.coerceIn(0, (remaining.size - 1).coerceAtLeast(0))
+        isDismissFocused = false
         tasksManager.ioScope.launch {
             tasksManager.removeTask(dismissedId, pkg)
         }
-        if (tasks.isEmpty()) {
+        if (remaining.isEmpty()) {
             onDismissActivity()
         }
     }
@@ -612,7 +623,7 @@ fun TaskCard(
 
     val cardShape = remember { RoundedCornerShape(22.dp) }
     val tint = remember(task.tintIndex) {
-        TASK_TINTS[task.tintIndex % TASK_TINTS.size]
+        TASK_TINTS[resolveTaskTintIndex(task.tintIndex, TASK_TINTS.size)]
     }
     val isBodyFocused = isCardFocused && !isDismissFocused
     val cardBorderColor = if (isBodyFocused) ActiveTheme.selectionGlow else ActiveTheme.cardBorder
@@ -648,8 +659,12 @@ fun TaskCard(
                 state = draggableState,
                 orientation = Orientation.Vertical,
                 onDragStopped = {
-                    if (offsetY > -180f) {
-                        offsetY = 0f
+                    if (!isDismissing) {
+                        if (shouldDismissOnDragStop(offsetY, isDismissing)) {
+                            isDismissing = true
+                        } else {
+                            offsetY = 0f
+                        }
                     }
                 }
             )

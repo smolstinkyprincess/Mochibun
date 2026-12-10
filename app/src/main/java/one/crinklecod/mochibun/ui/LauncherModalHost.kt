@@ -302,7 +302,11 @@ private fun LauncherModalHostContent(
                         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:$pkgName")
                     )
-                    context.startActivity(appInfoIntent)
+                    try {
+                        context.startActivity(appInfoIntent)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "App info is unavailable.", Toast.LENGTH_SHORT).show()
+                    }
                     activeModal = null
                 }
             }
