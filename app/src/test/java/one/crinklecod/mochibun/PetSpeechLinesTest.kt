@@ -1,23 +1,28 @@
 package one.crinklecod.mochibun
 
+import androidx.compose.ui.MotionDurationScale
 import one.crinklecod.mochibun.pet.PetMood
 import one.crinklecod.mochibun.ui.components.LOW_BATTERY_LINES
 import one.crinklecod.mochibun.ui.components.MUSIC_LINES
-import one.crinklecod.mochibun.ui.components.PET_FED_LINES
 import one.crinklecod.mochibun.ui.components.MascotAnimSlot
 import one.crinklecod.mochibun.ui.components.MascotReactionKind
+import one.crinklecod.mochibun.ui.components.MascotSystemEvent
 import one.crinklecod.mochibun.ui.components.PET_ALREADY_FULL_LINES
+import one.crinklecod.mochibun.ui.components.PET_CHARGING_LINES
+import one.crinklecod.mochibun.ui.components.PET_FED_LINES
 import one.crinklecod.mochibun.ui.components.PET_NO_TREATS_LINES
 import one.crinklecod.mochibun.ui.components.PET_PETTED_LINES
 import one.crinklecod.mochibun.ui.components.STEP_NO_TREATS_HINT
 import one.crinklecod.mochibun.ui.components.noTreatsLines
-import one.crinklecod.mochibun.ui.components.selectReactionLine
-import one.crinklecod.mochibun.ui.components.pickLineAvoiding
 import one.crinklecod.mochibun.ui.components.petMoodLines
+import one.crinklecod.mochibun.ui.components.pickLineAvoiding
+import one.crinklecod.mochibun.ui.components.selectReactionLine
 import one.crinklecod.mochibun.ui.components.selectSpeechBubbleDialogue
+import one.crinklecod.mochibun.ui.theme.MochibunMotionDurationScale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,6 +34,7 @@ class PetSpeechLinesTest {
             "ALREADY_FULL" to PET_ALREADY_FULL_LINES,
             "NO_TREATS" to PET_NO_TREATS_LINES,
             "PETTED" to PET_PETTED_LINES,
+            "CHARGING" to PET_CHARGING_LINES,
         )
 
     @Test
@@ -181,5 +187,28 @@ class PetSpeechLinesTest {
                 ) { "unused" }
             )
         }
+    }
+
+    @Test
+    fun chargerPluggedInReaction_usesChargingPoolAndAvoidsPreviousLine() {
+        var prev: String? = null
+        repeat(24) {
+            val line = selectReactionLine(
+                kind = MascotReactionKind.SYSTEM_EVENT,
+                previousLine = prev,
+                customDialogue = null,
+                moodOverride = PetMood.HAPPY,
+                systemEvent = MascotSystemEvent.CHARGER_PLUGGED_IN
+            ) { "unused" }
+            assertTrue("Expected charging line, got '$line'", line in PET_CHARGING_LINES)
+            assertNotEquals(prev, line)
+            prev = line
+        }
+    }
+
+    @Test
+    fun motionDurationScaleOverride_keepsScaleAtOne() {
+        assertEquals(1f, MochibunMotionDurationScale.scaleFactor, 0f)
+        assertSame(MochibunMotionDurationScale, MochibunMotionDurationScale[MotionDurationScale])
     }
 }

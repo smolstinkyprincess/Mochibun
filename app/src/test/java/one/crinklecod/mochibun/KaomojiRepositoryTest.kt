@@ -103,4 +103,75 @@ class KaomojiRepositoryTest {
         val silly = KaomojiRepository.categories.first { it.id == "silly" }
         assertTrue(silly.items.contains("ദ്ദി(˵ •̀ ᴗ - ˵ )"))
     }
+
+    @Test
+    fun testEmojiCategoriesIntegrityAndFontSafety() {
+        val categories = KaomojiRepository.emojiCategories
+        assertEquals(8, categories.size)
+
+        val expectedOrder = listOf(
+            "emoji_smileys",
+            "emoji_love",
+            "emoji_cute",
+            "emoji_sparkle",
+            "emoji_sleepy",
+            "emoji_vibes",
+            "emoji_shock",
+            "emoji_critters"
+        )
+        assertEquals(expectedOrder, categories.map { it.id })
+
+        val expectedShortLabels = listOf(
+            "Smileys", "Love", "Cute", "Sparkle", "Sleepy", "Vibes", "Shock", "Critters"
+        )
+        assertEquals(expectedShortLabels, categories.map { it.shortLabel })
+
+        val allEmojis = mutableListOf<String>()
+        categories.forEach { category ->
+            assertTrue("Emoji category ${category.id} has empty title", category.title.isNotBlank())
+            assertTrue("Emoji category ${category.id} has empty shortLabel", category.shortLabel.isNotBlank())
+            assertFalse(
+                "Emoji category ${category.id} shortLabel '${category.shortLabel}' should be single word",
+                category.shortLabel.any { it.isWhitespace() }
+            )
+            assertTrue("Emoji category ${category.id} has empty icon", category.icon.isNotBlank())
+            assertTrue("Emoji category ${category.id} has no items", category.items.isNotEmpty())
+            assertTrue(
+                "Emoji category ${category.id} has ${category.items.size} items (max ${KaomojiRepository.MAX_ITEMS_PER_CATEGORY})",
+                category.items.size <= KaomojiRepository.MAX_ITEMS_PER_CATEGORY
+            )
+            assertEquals(
+                "Emoji category ${category.id} has duplicate items",
+                category.items.distinct().size,
+                category.items.size
+            )
+            category.items.forEach { emoji ->
+                assertTrue("Emoji item in ${category.id} is blank", emoji.isNotBlank())
+                allEmojis.add(emoji)
+            }
+        }
+
+        // All 80 curated emojis across the 8 categories are unique
+        assertEquals(80, allEmojis.distinct().size)
+
+        // Guard against Unicode 14.0+ codepoints missing from Android 12 NotoColorEmoji.ttf
+        val unsupportedUnicode14CodePoints = setOf(
+            0x1F979, // smiling face with tear / holding back tears (🥹)
+            0x1FAF6, // heart hands (🫶)
+            0x1FAE0, // melting face (🫠)
+            0x1FAE1, // saluting face (🫡)
+            0x1FAE3  // face with peeking eye (🫣)
+        )
+        allEmojis.forEach { emoji ->
+            var offset = 0
+            while (offset < emoji.length) {
+                val cp = emoji.codePointAt(offset)
+                assertFalse(
+                    "Emoji $emoji contains Unicode 14.0+ codepoint U+${cp.toString(16)}",
+                    cp in unsupportedUnicode14CodePoints
+                )
+                offset += Character.charCount(cp)
+            }
+        }
+    }
 }

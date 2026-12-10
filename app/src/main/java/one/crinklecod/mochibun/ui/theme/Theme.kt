@@ -14,9 +14,14 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.WindowRecomposerPolicy
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.core.view.WindowCompat
 import one.crinklecod.mochibun.core.util.findActivity
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
@@ -25,6 +30,40 @@ import one.crinklecod.mochibun.data.repository.TypographyManager
 import one.crinklecod.mochibun.data.repository.rememberLiveCardBorderState
 import one.crinklecod.mochibun.ui.components.LocalCloudDriftPx
 import one.crinklecod.mochibun.ui.components.rememberLiveCloudDriftPx
+
+/**
+ * In-app [MotionDurationScale] fixed at `1f` so Mochibun's internal animations play smoothly
+ * even when device boot tuning sets `Settings.Global.ANIMATOR_DURATION_SCALE = 0.0`.
+ */
+object MochibunMotionDurationScale : MotionDurationScale {
+    override val scaleFactor: Float = 1f
+}
+
+val LocalMochibunMotionDurationScale = staticCompositionLocalOf<MotionDurationScale> {
+    MochibunMotionDurationScale
+}
+
+@Volatile
+private var motionDurationScaleInstalled = false
+
+/**
+ * Installs [MochibunMotionDurationScale] on Compose's window recomposer factory so every
+ * standalone `ComposeView` root (`MainActivity`, `RecentsActivity`, `MochibunImeService`)
+ * receives `scaleFactor = 1f` in its coroutine context regardless of system animator scale.
+ */
+@OptIn(InternalComposeUiApi::class)
+fun ensureMochibunMotionDurationScaleInstalled() {
+    if (motionDurationScaleInstalled) return
+    synchronized(MochibunMotionDurationScale) {
+        if (motionDurationScaleInstalled) return
+        WindowRecomposerPolicy.setFactory { rootView ->
+            rootView.createLifecycleAwareWindowRecomposer(
+                coroutineContext = MochibunMotionDurationScale
+            )
+        }
+        motionDurationScaleInstalled = true
+    }
+}
 
 // Baseline pastel pink palette used across launcher surfaces and interactive cards
 private val PinkColorScheme = lightColorScheme(
@@ -74,7 +113,8 @@ fun MochibunTheme(
         LocalLauncherFontFamily provides resolvedFontFamily,
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = resolvedFontFamily),
         LocalCardBorderState provides cardBorderState,
-        LocalCloudDriftPx provides cloudDriftPx
+        LocalCloudDriftPx provides cloudDriftPx,
+        LocalMochibunMotionDurationScale provides MochibunMotionDurationScale
     ) {
         MaterialTheme(
             colorScheme = PinkColorScheme,

@@ -3,6 +3,7 @@ package one.crinklecod.mochibun.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -60,6 +61,8 @@ internal class LauncherNavigationState(
     val drawerOpenState: MutableState<Boolean> = mutableStateOf(false)
     var drawerOpen by drawerOpenState
 
+    val drawerVisibleState: MutableTransitionState<Boolean> = MutableTransitionState(false)
+
     val pendingTargetPageState: MutableState<Int?> = mutableStateOf(null)
     var pendingTargetPage by pendingTargetPageState
 
@@ -101,8 +104,16 @@ internal class LauncherNavigationState(
     // recomposing the whole launcher root 4-6 times per swipe. Derived, the root only recomposes
     // when the Boolean itself flips (MT6761 JIT: each root pass costs whole frames).
 
+    private val isDrawerExitingState = derivedStateOf {
+        !drawerOpen && drawerVisibleState.currentState
+    }
+
+    val isDrawerExiting: Boolean
+        get() = isDrawerExitingState.value
+
     private val isHomeScreenActiveState = derivedStateOf {
         !drawerOpen &&
+            !isDrawerExiting &&
             !anyModalOpen &&
             (pendingTargetPage == null || pendingTargetPage == 1) &&
             pagerState.currentPage == 1 &&
@@ -113,6 +124,7 @@ internal class LauncherNavigationState(
 
     private val isSidePageActiveState = derivedStateOf {
         !drawerOpen &&
+            !isDrawerExiting &&
             !anyModalOpen &&
             (pagerState.currentPage == 0 || pagerState.currentPage == 2)
     }
@@ -166,7 +178,8 @@ internal class LauncherNavigationState(
             // closed without a focus event) from silencing digits on Home and in the drawer.
             isInputActive = InputArbiter.isInputActive && activeModal != null,
             isPetPillOpen = isPetPillOpen,
-            petPillSelectedIndex = petPillSelection
+            petPillSelectedIndex = petPillSelection,
+            isDrawerExiting = isDrawerExiting
         )
     }
 }

@@ -185,6 +185,10 @@ class ClipboardRingTest {
         assertEquals(state.currentKaomoji, state.currentText)
 
         state.toggleMode()
+        assertEquals(WheelMode.EMOJI, state.mode)
+        assertEquals(WheelStage.CATEGORY, state.stage)
+
+        state.toggleMode()
         assertEquals(WheelMode.CLIPBOARD_SNIPPETS, state.mode)
         assertEquals(WheelStage.CATEGORY, state.stage)
         assertEquals("pinned", state.currentText)

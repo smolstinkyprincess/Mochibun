@@ -207,23 +207,58 @@ class KaomojiWheelTest {
     }
 
     @Test
-    fun starToggleWorksInBothStages() {
+    fun starToggleCyclesThreeModesAndResetsSelectionInBothStages() {
         val clips = listOf(ClipRingEntry("hello", pinned = true))
         val state = newState(clips)
 
-        // Toggle in Stage 1
+        // Verify WheelMode.next() cycle directly
+        assertEquals(WheelMode.EMOJI, WheelMode.KAOMOJI.next())
+        assertEquals(WheelMode.CLIPBOARD_SNIPPETS, WheelMode.EMOJI.next())
+        assertEquals(WheelMode.KAOMOJI, WheelMode.CLIPBOARD_SNIPPETS.next())
+
+        // Stage 1: KAOMOJI -> EMOJI -> CLIPBOARD_SNIPPETS -> KAOMOJI
+        assertEquals(WheelMode.KAOMOJI, state.mode)
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_DPAD_RIGHT, context))
+        assertEquals(2, state.categoryIndex)
+
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
+        assertEquals(WheelMode.EMOJI, state.mode)
+        assertEquals(WheelStage.CATEGORY, state.stage)
+        assertEquals(0, state.categoryIndex)
+        assertEquals(0, state.itemIndex)
+
         assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
         assertEquals(WheelMode.CLIPBOARD_SNIPPETS, state.mode)
+        assertEquals(WheelStage.CATEGORY, state.stage)
+        assertEquals(0, state.categoryIndex)
+        assertEquals(0, state.itemIndex)
+
         assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
         assertEquals(WheelMode.KAOMOJI, state.mode)
         assertEquals(WheelStage.CATEGORY, state.stage)
 
-        // Enter Stage 2, then toggle with '*'
-        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_DPAD_CENTER, context))
+        // Stage 2: '*' from each mode advances to next mode and resets to Stage 1
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_4, context))
         assertEquals(WheelStage.ITEM, state.stage)
+        assertEquals(3, state.categoryIndex)
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_DPAD_RIGHT, context))
+        assertEquals(1, state.itemIndex)
+
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
+        assertEquals(WheelMode.EMOJI, state.mode)
+        assertEquals(WheelStage.CATEGORY, state.stage)
+        assertEquals(0, state.categoryIndex)
+        assertEquals(0, state.itemIndex)
+
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_2, context))
+        assertEquals(WheelStage.ITEM, state.stage)
+        assertEquals(1, state.categoryIndex)
+
         assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
         assertEquals(WheelMode.CLIPBOARD_SNIPPETS, state.mode)
         assertEquals(WheelStage.CATEGORY, state.stage)
+        assertEquals(0, state.categoryIndex)
+        assertEquals(0, state.itemIndex)
         assertFalse(state.currentText.isBlank())
 
         // Lock Clips Stage 2, then toggle back to Kaomoji with '*'
@@ -235,13 +270,51 @@ class KaomojiWheelTest {
     }
 
     @Test
+    fun emojiModeSupportsCompassNavigationAndQuickPickConfirm() {
+        val state = newState()
+        var confirmedText: String? = null
+
+        // Switch from Kaomoji -> Emoji via '*'
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
+        assertEquals(WheelMode.EMOJI, state.mode)
+        assertEquals(WheelStage.CATEGORY, state.stage)
+        assertEquals("Smileys", state.categories[state.categoryIndex].shortLabel)
+        assertEquals("😊", state.currentText)
+
+        // Compass tilt: DOWN (Sleepy=4) -> RIGHT within window -> Sparkle (3)
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_DPAD_DOWN, context))
+        assertEquals(4, state.categoryIndex)
+        nowMs += 300L
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_DPAD_RIGHT, context))
+        assertEquals(3, state.categoryIndex)
+        assertEquals("Sparkle", state.categories[state.categoryIndex].shortLabel)
+
+        // Center locks Sparkle into Stage 2, then digit '7' quick-picks 🧋 and confirms
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_DPAD_CENTER, context))
+        assertEquals(WheelStage.ITEM, state.stage)
+        assertTrue(
+            handleKaomojiWheelNavKey(
+                state,
+                KeyEvent.KEYCODE_7,
+                context,
+                onConfirm = { confirmedText = state.currentText }
+            )
+        )
+        assertEquals(6, state.itemIndex)
+        assertEquals("🧋", confirmedText)
+        assertEquals(WheelMode.EMOJI, state.mode)
+    }
+
+    @Test
     fun clipsModeUsesSameTwoStageCompassNavigationAndQuickPick() {
         val clips = (1..8).map { ClipRingEntry("clip $it", pinned = it <= 2) }
         val state = newState(clips)
         var confirmedText: String? = null
         var dismissed = 0
 
-        // Switch to Clips & Snippets via '*'
+        // Switch to Clips & Snippets via '*' twice (KAOMOJI -> EMOJI -> CLIPBOARD_SNIPPETS)
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
+        assertEquals(WheelMode.EMOJI, state.mode)
         assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
         assertEquals(WheelMode.CLIPBOARD_SNIPPETS, state.mode)
         assertEquals(WheelStage.CATEGORY, state.stage)
@@ -317,6 +390,7 @@ class KaomojiWheelTest {
         val state = newState(clips)
         var confirmedText: String? = null
 
+        assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
         assertTrue(handleKaomojiWheelNavKey(state, KeyEvent.KEYCODE_STAR, context))
         assertEquals(WheelMode.CLIPBOARD_SNIPPETS, state.mode)
 

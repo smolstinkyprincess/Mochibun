@@ -525,4 +525,35 @@ class LauncherKeyHandlerTest {
         assertEquals(AudioManager.RINGER_MODE_NORMAL, audioManager.ringerMode)
         assertTrue(actions.mannerModeChanges.isEmpty())
     }
+
+    @Test
+    fun drawerExiting_shieldsDpadAndSoftKeysFromLeakingToHome() {
+        val exitingState = state(
+            pillOpen = false,
+            homeFocusArea = HOME_FOCUS_FAVORITES,
+            favoriteItemCount = 3
+        ).copy(
+            isHomeScreenActive = false,
+            isDrawerExiting = true
+        )
+
+        val (backDown, backUp) = press(KeyEvent.KEYCODE_BACK, exitingState)
+        assertTrue(backDown)
+        assertTrue(backUp)
+
+        val (escDown, escUp) = press(KeyEvent.KEYCODE_ESCAPE, exitingState)
+        assertTrue(escDown)
+        assertTrue(escUp)
+
+        val (f4Down, f4Up) = press(KeyEvent.KEYCODE_F4, exitingState)
+        assertTrue(f4Down)
+        assertTrue(f4Up)
+
+        val (dpadDown, dpadUp) = press(KeyEvent.KEYCODE_DPAD_DOWN, exitingState)
+        assertTrue(dpadDown)
+        assertTrue(dpadUp)
+
+        assertTrue(actions.focusAreas.isEmpty())
+        assertTrue(actions.drawerOpenCalls.isEmpty())
+    }
 }

@@ -20,10 +20,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -49,7 +57,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +89,7 @@ import one.crinklecod.mochibun.data.repository.MediaSessionTracker
 import one.crinklecod.mochibun.data.repository.NotificationTracker
 import one.crinklecod.mochibun.data.repository.ThemeBundleManager
 import one.crinklecod.mochibun.ui.components.WidgetPage
+import one.crinklecod.mochibun.ui.components.MascotAtlasMath
 import one.crinklecod.mochibun.ui.components.MascotEventCoordinator
 import one.crinklecod.mochibun.ui.components.MascotReaction
 import one.crinklecod.mochibun.ui.components.MascotReactionKind
@@ -99,6 +110,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import kotlin.math.absoluteValue
 
 
 internal const val LID_OPEN_ACTION_FRESHNESS_MS = 4_000L
@@ -277,6 +289,7 @@ fun MainLauncher(
         }
 
     var drawerOpen by nav.drawerOpenState
+    nav.drawerVisibleState.targetState = drawerOpen
     // Active pages: 0 = Widgets, 1 = Home, 2 = Notifications
     val pagerState = nav.pagerState
     var pendingTargetPage by nav.pendingTargetPageState
@@ -321,6 +334,7 @@ fun MainLauncher(
     val petPillInteractionTickState = remember { mutableIntStateOf(0) }
     val showPetStatsState = remember { mutableStateOf(false) }
     var mascotReaction by remember { mutableStateOf(MascotReaction()) }
+    var chargingCelebrationSeq by remember { mutableIntStateOf(0) }
 
     val t9State = nav.t9State
     val focusRequester = nav.focusRequester
@@ -601,11 +615,17 @@ fun MainLauncher(
         lastUserHomePressUptimeMs = lastUserHomePressUptimeMs,
         openAwakeSeq = openAwakeSeq,
         onEmitSystemEvent = { event ->
+            val isChargingPlugIn = event == MascotSystemEvent.CHARGER_PLUGGED_IN
+            if (isChargingPlugIn) {
+                chargingCelebrationSeq++
+            }
             mascotReaction = MascotReaction(
                 id = mascotReaction.id + 1,
                 kind = MascotReactionKind.SYSTEM_EVENT,
                 moodOverride = event.mood,
-                slotOverride = event.slot
+                slotOverride = event.slot,
+                systemEvent = event,
+                reactionDurationMs = if (isChargingPlugIn) 1_800L else MascotAtlasMath.REACTION_MS
             )
         }
     )
@@ -825,23 +845,41 @@ fun MainLauncher(
                 onConsumeIncomingBundleUri = onConsumeIncomingBundleUri
             )
 
-            if (wallpaperImageBitmap != null) {
-                Image(
-                    bitmap = wallpaperImageBitmap,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
+            val wallpaperParallaxModifier = remember(pagerState) {
+                Modifier.graphicsLayer {
+                    val normalizedPagerOffset =
+                        ((pagerState.currentPage - 1) + pagerState.currentPageOffsetFraction)
+                            .coerceIn(-1f, 1f)
+                    val maxDriftPx = 36.dp.toPx()
+                    val overscanScale = if (size.width > 0f) {
+                        maxOf(1.08f, 1f + (2f * maxDriftPx) / size.width)
+                    } else {
+                        1.08f
+                    }
+                    scaleX = overscanScale
+                    scaleY = overscanScale
+                    translationX = -normalizedPagerOffset * maxDriftPx
+                }
+            }
+
+            if (wallpaperImageBitmap != null || isWallpaperOverlayEnabled) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(currentTheme.bgColor)
-                )
-            }
-
-            if (isWallpaperOverlayEnabled) {
-                WallpaperOverlay()
+                        .then(wallpaperParallaxModifier)
+                ) {
+                    if (wallpaperImageBitmap != null) {
+                        Image(
+                            bitmap = wallpaperImageBitmap,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                    if (isWallpaperOverlayEnabled) {
+                        WallpaperOverlay()
+                    }
+                }
             }
 
             val keyboardController = LocalSoftwareKeyboardController.current
@@ -992,61 +1030,85 @@ fun MainLauncher(
                         }
                     },
                 // Widget Arrange mode owns the D-pad; a stray swipe mustn't flip pages mid-edit
-                userScrollEnabled = !drawerOpen && !anyModalOpen && !isWidgetArrangeActive
+                userScrollEnabled = !drawerOpen && !nav.isDrawerExiting && !anyModalOpen && !isWidgetArrangeActive
             ) { page ->
-                when (page) {
-                    0 -> {
-                        WidgetPagerSlot(
-                            nav = nav,
-                            context = context,
-                            cardBgColor = cardBgColor,
-                            cardTextColor = cardTextColor,
-                            appActionColor = appActionColor,
-                            cardRoundness = cardRoundness,
-                            onNavigateHome = onSidePageNavigateHome,
-                            onArrangeModeChanged = onWidgetArrangeModeChanged
-                        )
-                    }
-
-                    1 -> {
-                        if (!drawerOpen) {
-                            HomeScreen(
+                val pageDepthModifier = Modifier.graphicsLayer {
+                    val pageOffset =
+                        (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                    val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
+                    val pageScale = 1f - (0.035f * absOffset)
+                    scaleX = pageScale
+                    scaleY = pageScale
+                    alpha = 1f - (0.18f * absOffset)
+                    clip = false
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(pageDepthModifier)
+                ) {
+                    when (page) {
+                        0 -> {
+                            WidgetPagerSlot(
+                                nav = nav,
                                 context = context,
-                                favoriteItems = favoriteItems,
-                                userName = userName,
-                                selectedFavoriteIndexProvider = selectedFavoriteIndexProvider,
-                                folderIconRefreshKey = launcherVm.folderIconRefreshKey,
-                                homeFocusAreaProvider = homeFocusAreaProvider,
-                                isHomeScreenActive = isHomeScreenActive,
-                                isHomeVisible = isHomeVisible,
-                                isPetPillOpenProvider = isPetPillOpenProvider,
-                                petPillSelectionProvider = petPillSelectionProvider,
-                                showPetStatsProvider = showPetStatsProvider,
-                                mascotReaction = mascotReaction,
-                                onMascotClick = onHomeMascotClick,
-                                onPetPillOptionClick = onHomePetPillOptionClick,
-                                onDismissPetPill = onHomeDismissPetPill,
-                                onHeaderClick = onHomeHeaderClick,
-                                onHeaderLongClick = onHomeHeaderLongClick,
-                                onAppClick = onHomeAppClick,
-                                onAppLongClick = onHomeAppLongClick,
-                                onFolderClick = onHomeFolderClick,
-                                onFolderLongClick = onHomeFolderLongClick,
-                                onOpenDrawer = onHomeOpenDrawer,
-                                onNavigateToStats = onHomeNavigateToStats,
-                                onNavigateToNotifications = onHomeNavigateToNotifications,
-                                onFavoritePageChange = onHomeFavoritePageChange
+                                cardBgColor = cardBgColor,
+                                cardTextColor = cardTextColor,
+                                appActionColor = appActionColor,
+                                cardRoundness = cardRoundness,
+                                onNavigateHome = onSidePageNavigateHome,
+                                onArrangeModeChanged = onWidgetArrangeModeChanged
                             )
                         }
-                    }
 
-                    2 -> {
-                        NotificationsPagerSlot(
-                            nav = nav,
-                            context = context,
-                            cardRoundness = cardRoundness,
-                            onNavigateHome = onSidePageNavigateHome
-                        )
+                        1 -> {
+                            val isDrawerSettledOpen by remember(nav) {
+                                derivedStateOf {
+                                    nav.drawerVisibleState.currentState &&
+                                        nav.drawerVisibleState.targetState
+                                }
+                            }
+                            if (!isDrawerSettledOpen) {
+                                HomeScreen(
+                                    context = context,
+                                    favoriteItems = favoriteItems,
+                                    userName = userName,
+                                    selectedFavoriteIndexProvider = selectedFavoriteIndexProvider,
+                                    folderIconRefreshKey = launcherVm.folderIconRefreshKey,
+                                    homeFocusAreaProvider = homeFocusAreaProvider,
+                                    isHomeScreenActive = isHomeScreenActive,
+                                    isHomeVisible = isHomeVisible,
+                                    isPetPillOpenProvider = isPetPillOpenProvider,
+                                    petPillSelectionProvider = petPillSelectionProvider,
+                                    showPetStatsProvider = showPetStatsProvider,
+                                    mascotReaction = mascotReaction,
+                                    chargingCelebrationSeq = chargingCelebrationSeq,
+                                    onMascotClick = onHomeMascotClick,
+                                    onPetPillOptionClick = onHomePetPillOptionClick,
+                                    onDismissPetPill = onHomeDismissPetPill,
+                                    onHeaderClick = onHomeHeaderClick,
+                                    onHeaderLongClick = onHomeHeaderLongClick,
+                                    onAppClick = onHomeAppClick,
+                                    onAppLongClick = onHomeAppLongClick,
+                                    onFolderClick = onHomeFolderClick,
+                                    onFolderLongClick = onHomeFolderLongClick,
+                                    onOpenDrawer = onHomeOpenDrawer,
+                                    onNavigateToStats = onHomeNavigateToStats,
+                                    onNavigateToNotifications = onHomeNavigateToNotifications,
+                                    onFavoritePageChange = onHomeFavoritePageChange
+                                )
+                            }
+                        }
+
+                        2 -> {
+                            NotificationsPagerSlot(
+                                nav = nav,
+                                context = context,
+                                cardRoundness = cardRoundness,
+                                onNavigateHome = onSidePageNavigateHome
+                            )
+                        }
                     }
                 }
             }
@@ -1071,15 +1133,13 @@ fun MainLauncher(
                 onConsumeIncomingBundleUri = onConsumeIncomingBundleUri
             )
 
-            if (drawerOpen) {
-                LauncherDrawerOverlay(
-                    nav = nav,
-                    launcherVm = launcherVm,
-                    listState = listState,
-                    scope = scope,
-                    anyModalOpen = anyModalOpen
-                )
-            }
+            LauncherDrawerHost(
+                nav = nav,
+                launcherVm = launcherVm,
+                listState = listState,
+                scope = scope,
+                anyModalOpen = anyModalOpen
+            )
         }
     }
 }
@@ -1174,6 +1234,57 @@ private fun NotificationsPagerSlot(
         isActivePage = isNotificationPageActive,
         onNavigateHome = onNavigateHome
     )
+}
+
+private val DrawerEnterTransition =
+    slideInVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) { fullHeight ->
+        fullHeight / 5
+    } + fadeIn(animationSpec = tween(160))
+
+private val DrawerExitTransition =
+    slideOutVertically(animationSpec = tween(160, easing = FastOutSlowInEasing)) { fullHeight ->
+        fullHeight / 6
+    } + fadeOut(animationSpec = tween(130))
+
+/**
+ * Animated App Drawer host: runs a GPU-layer slide + fade while holding a stationary full-screen
+ * pointer shield across the entire enter/exit transition so taps never leak to Home underneath.
+ */
+@Composable
+private fun LauncherDrawerHost(
+    nav: LauncherNavigationState,
+    launcherVm: LauncherViewModel,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    scope: kotlinx.coroutines.CoroutineScope,
+    anyModalOpen: Boolean
+) {
+    val isDrawerVisibleOrAnimating by remember(nav) {
+        derivedStateOf { nav.drawerOpen || nav.drawerVisibleState.currentState }
+    }
+    if (!isDrawerVisibleOrAnimating) return
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            }
+    ) {
+        AnimatedVisibility(
+            visibleState = nav.drawerVisibleState,
+            enter = DrawerEnterTransition,
+            exit = DrawerExitTransition,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            LauncherDrawerOverlay(
+                nav = nav,
+                launcherVm = launcherVm,
+                listState = listState,
+                scope = scope,
+                anyModalOpen = anyModalOpen
+            )
+        }
+    }
 }
 
 /**

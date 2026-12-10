@@ -45,14 +45,23 @@ enum class HomeMascotSize(val id: String, val label: String, val sizeDp: Int) {
  */
 enum class CornerDecoStamp(val id: String, val label: String) {
     NONE("none", "None"),
-    RIBBON_BOW("ribbon_bow", "Ribbon Bow"),
-    STRAWBERRY("strawberry", "Strawberry"),
-    PIXEL_HEART("pixel_heart", "Pixel Heart"),
-    STAR_CLUSTER("star_cluster", "Star Cluster");
+    BOW("bow", "Bow"),
+    CANDY("candy", "Candy"),
+    FLOWER("flower", "Sakura Flower"),
+    MILK("milk", "Strawberry Milk");
 
     companion object {
-        fun fromId(id: String?): CornerDecoStamp =
-            entries.firstOrNull { it.id == id } ?: NONE
+        fun fromId(id: String?): CornerDecoStamp {
+            val normalized = id?.trim()?.lowercase() ?: return NONE
+            entries.firstOrNull {
+                it.id == normalized || it.name.lowercase() == normalized
+            }?.let { return it }
+            return when (normalized) {
+                "ribbon_bow", "ribbon" -> BOW
+                "strawberry", "pixel_heart", "star_cluster" -> NONE
+                else -> NONE
+            }
+        }
     }
 
     fun next(): CornerDecoStamp = entries[(ordinal + 1) % entries.size]

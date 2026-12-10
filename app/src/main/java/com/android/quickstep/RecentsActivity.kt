@@ -20,8 +20,11 @@ import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -62,9 +65,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import one.crinklecod.mochibun.core.util.compactIfOpaque
 import one.crinklecod.mochibun.core.util.drawableToBitmap
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
+import one.crinklecod.mochibun.data.repository.CustomCardBorderManager
+import one.crinklecod.mochibun.data.repository.ExternalThemeManager
+import one.crinklecod.mochibun.data.repository.LocalCardBorderState
+import one.crinklecod.mochibun.data.repository.rememberLiveCardBorderState
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
 import one.crinklecod.mochibun.ui.theme.MochibunSystemBarsEffect
@@ -75,9 +83,11 @@ import one.crinklecod.mochibun.ui.theme.loadSavedTheme
 import one.crinklecod.mochibun.ui.dialogs.requestFocusSafely
 import one.crinklecod.mochibun.ui.theme.MochibunTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 enum class RecentsFocusZone {
     TASK_CAROUSEL,
@@ -130,16 +140,32 @@ class RecentsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         tasksManager = RecentTasksManager(applicationContext)
+        one.crinklecod.mochibun.ui.theme.ensureMochibunMotionDurationScaleInstalled()
 
         setContent {
             val context = LocalContext.current
             val prefs = remember {
                 PreferencesManager.getPrefs(context)
             }
-            val savedTheme = remember { loadSavedTheme(prefs) }
+            val savedTheme = remember(refreshTrigger.intValue) {
+                ExternalThemeManager.initIfExternalThemeSelected(context)
+                CustomCardBorderManager.currentBorderStyle(context)
+                loadSavedTheme(prefs)
+            }
 
             MochibunTheme {
-                CompositionLocalProvider(LocalLauncherTheme provides savedTheme) {
+                val cardBorderState = LocalCardBorderState.current ?: rememberLiveCardBorderState()
+                val liveTheme = remember(savedTheme, cardBorderState.style) {
+                    if (savedTheme.borderStyle == cardBorderState.style.id) {
+                        savedTheme
+                    } else {
+                        savedTheme.copy(borderStyle = cardBorderState.style.id)
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalLauncherTheme provides liveTheme,
+                    LocalCardBorderState provides cardBorderState
+                ) {
                     MochibunSystemBarsEffect()
                     RecentsScreen(
                         tasksManager = tasksManager,
@@ -147,6 +173,15 @@ class RecentsActivity : ComponentActivity() {
                         onDismissActivity = { finish() }
                     )
                 }
+            }
+        }
+        // Keep host ViewGroups unclipped so outward lace scallops and focus halos never clip
+        findViewById<ViewGroup>(android.R.id.content)?.apply {
+            clipChildren = false
+            clipToPadding = false
+            (getChildAt(0) as? ViewGroup)?.apply {
+                clipChildren = false
+                clipToPadding = false
             }
         }
     }
@@ -197,6 +232,18 @@ fun RecentsScreen(
     var selectedTaskIndex by remember { mutableIntStateOf(0) }
     var isDismissFocused by remember { mutableStateOf(false) }
     var sawCenterDown by remember { mutableStateOf(false) }
+
+    val entranceProgress = remember { Animatable(0f) }
+    val entranceProgressProvider = remember(entranceProgress) { { entranceProgress.value } }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { !isLoading && tasks.isNotEmpty() }.first { it }
+        entranceProgress.snapTo(0f)
+        entranceProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+        )
+    }
 
     // Load recent tasks asynchronously off the main thread
     LaunchedEffect(refreshTrigger) {
@@ -405,9 +452,15 @@ fun RecentsScreen(
                 ) {
                     Box(
                         modifier = Modifier
+                            .graphicsLayer { clip = false }
+                            .mochibunCardBorder(
+                                cornerRadius = 22.dp,
+                                borderColor = ActiveTheme.cardBorder,
+                                borderWidth = 1.5.dp,
+                                allowCustomNineSlice = false
+                            )
                             .clip(RoundedCornerShape(22.dp))
                             .background(ActiveTheme.surface)
-                            .border(1.5.dp, ActiveTheme.cardBorder, RoundedCornerShape(22.dp))
                             .padding(28.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -432,6 +485,7 @@ fun RecentsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .graphicsLayer { clip = false }
                         .padding(vertical = 4.dp),
                     contentPadding = PaddingValues(horizontal = horizontalContentPadding),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -446,6 +500,8 @@ fun RecentsScreen(
 
                         TaskCard(
                             task = task,
+                            cardOffset = index - selectedTaskIndex,
+                            entranceProgressProvider = entranceProgressProvider,
                             isCardFocused = isCardSelected,
                             isDismissFocused = isDismissActive,
                             onLaunch = {
@@ -471,9 +527,10 @@ fun RecentsScreen(
                 val isClearAllFocused = focusZone == RecentsFocusZone.CLEAR_ALL
                 Box(
                     modifier = Modifier
+                        .graphicsLayer { clip = false }
+                        .softGlowFocus(isSelected = isClearAllFocused, cornerRadius = 50.dp)
                         .clip(CircleShape)
                         .background(ActiveTheme.accentDeep)
-                        .softGlowFocus(isSelected = isClearAllFocused, cornerRadius = 50.dp)
                         .clickable { clearAllTasks() }
                         .padding(horizontal = 24.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center
@@ -512,6 +569,8 @@ fun RecentsScreen(
 @Composable
 fun TaskCard(
     task: RecentTaskInfo,
+    cardOffset: Int = 0,
+    entranceProgressProvider: () -> Float = { 1f },
     isCardFocused: Boolean = false,
     isDismissFocused: Boolean = false,
     onLaunch: () -> Unit,
@@ -551,18 +610,36 @@ fun TaskCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = remember { RoundedCornerShape(22.dp) }
     val tint = remember(task.tintIndex) {
         TASK_TINTS[task.tintIndex % TASK_TINTS.size]
     }
+    val isBodyFocused = isCardFocused && !isDismissFocused
+    val cardBorderColor = if (isBodyFocused) ActiveTheme.selectionGlow else ActiveTheme.cardBorder
+    val cardBorderWidth = if (isBodyFocused) 2.dp else 1.5.dp
 
     Box(
         modifier = Modifier
+            .zIndex(if (isCardFocused) 1f else 0f)
             .offset { IntOffset(0, dismissOffsetY.roundToInt()) }
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = cardAlpha
+                val progress = entranceProgressProvider().coerceIn(0f, 1f)
+                val entranceScale = if (cardOffset == 0) {
+                    0.90f + 0.10f * progress
+                } else {
+                    1f
+                }
+                val entranceAlpha = 0.2f + 0.8f * progress
+                val fanOutPx = if (cardOffset != 0) {
+                    -cardOffset.sign * (1f - progress) * 28.dp.toPx()
+                } else {
+                    0f
+                }
+                scaleX = scale * entranceScale
+                scaleY = scale * entranceScale
+                alpha = (cardAlpha * entranceAlpha).coerceIn(0f, 1f)
+                translationX = fanOutPx
+                clip = false
                 // Avoid allocating a full-size offscreen FBO per unfocused task card on MT6761
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
@@ -579,18 +656,21 @@ fun TaskCard(
             .height(350.dp)
             .padding(top = 18.dp) // Clearance for overlapping top icon badge
     ) {
-        // Main Card Container
+        // Main Card Container (border & softGlowFocus placed before clip/background so
+        // outward lace scallops and focus halos render unclipped on 480x800)
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer { clip = false }
+                .softGlowFocus(isSelected = isBodyFocused, cornerRadius = 22.dp)
+                .mochibunCardBorder(
+                    cornerRadius = 22.dp,
+                    borderColor = cardBorderColor,
+                    borderWidth = cardBorderWidth,
+                    allowCustomNineSlice = false
+                )
                 .clip(cardShape)
                 .background(ActiveTheme.surface) // Frosted theme surface
-                .softGlowFocus(isSelected = isCardFocused && !isDismissFocused, cornerRadius = 22.dp)
-                .border(
-                    width = if (isCardFocused && !isDismissFocused) 2.dp else 1.5.dp,
-                    color = if (isCardFocused && !isDismissFocused) ActiveTheme.selectionGlow else ActiveTheme.cardBorder,
-                    shape = cardShape
-                )
                 .clickable { onLaunch() }
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
@@ -673,6 +753,7 @@ fun TaskCard(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .size(24.dp)
+                    .softGlowFocus(isSelected = isDismissFocused, cornerRadius = 9.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(if (isDismissFocused) ActiveTheme.surfaceTint else ActiveTheme.surface)
                     .border(
@@ -680,7 +761,6 @@ fun TaskCard(
                         color = if (isDismissFocused) ActiveTheme.selectionGlow else ActiveTheme.cardBorder,
                         shape = RoundedCornerShape(9.dp)
                     )
-                    .softGlowFocus(isSelected = isDismissFocused, cornerRadius = 9.dp)
                     .clickable {
                         isDismissing = true
                     },

@@ -63,6 +63,7 @@ import one.crinklecod.mochibun.core.sound.SoundEffect
 import one.crinklecod.mochibun.core.sound.SoundEffectManager
 import one.crinklecod.mochibun.data.repository.ClipRingEntry
 import one.crinklecod.mochibun.data.repository.ClipboardRingRepository
+import one.crinklecod.mochibun.data.repository.KaomojiCategory
 import one.crinklecod.mochibun.data.repository.KaomojiRepository
 import one.crinklecod.mochibun.ui.components.BottomLavenderClouds
 import one.crinklecod.mochibun.ui.components.KeitaiLaceContainer
@@ -123,7 +124,12 @@ class KaomojiWheelState(
     private val clipEntriesProvider: () -> List<ClipRingEntry> = ClipboardRingRepository::ringEntries,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
-    val categories = KaomojiRepository.categories
+    val categories: List<KaomojiCategory>
+        get() = if (mode == WheelMode.EMOJI) {
+            KaomojiRepository.emojiCategories
+        } else {
+            KaomojiRepository.categories
+        }
     var categoryIndex by mutableIntStateOf(0)
     var itemIndex by mutableIntStateOf(0)
     var stage by mutableStateOf(WheelStage.CATEGORY)
@@ -171,13 +177,16 @@ class KaomojiWheelState(
     /** Text the wheel inserts / copies on confirm in the current mode. */
     val currentText: String
         get() = when (mode) {
-            WheelMode.KAOMOJI -> currentKaomoji
+            WheelMode.KAOMOJI,
+            WheelMode.EMOJI -> currentKaomoji
             WheelMode.CLIPBOARD_SNIPPETS -> currentClip?.text.orEmpty()
         }
 
     fun toggleMode() {
-        mode = mode.toggled()
+        mode = mode.next()
         stage = WheelStage.CATEGORY
+        categoryIndex = 0
+        itemIndex = 0
         lastCardinal = null
         hasPointedInCategoryStage = false
         if (mode == WheelMode.CLIPBOARD_SNIPPETS) {
@@ -251,7 +260,8 @@ class KaomojiWheelState(
     }
 
     fun selectItem(index: Int): Boolean = when (mode) {
-        WheelMode.KAOMOJI -> {
+        WheelMode.KAOMOJI,
+        WheelMode.EMOJI -> {
             val items = categories[categoryIndex].items
             if (index !in items.indices) false
             else {
@@ -263,7 +273,8 @@ class KaomojiWheelState(
     }
 
     fun stepItem(delta: Int): Boolean = when (mode) {
-        WheelMode.KAOMOJI -> {
+        WheelMode.KAOMOJI,
+        WheelMode.EMOJI -> {
             val count = categories[categoryIndex].items.size
             if (count == 0) false
             else {
@@ -388,7 +399,7 @@ private val WHEEL_CARD_INNER_BOTTOM = 16.dp
  * - `DPAD_LEFT` / `DPAD_RIGHT` cycle items; `DPAD_CENTER` / `ENTER` confirms.
  * - `BACK` / `DPAD_UP` unlocks back to Stage 1; `#` closes the wheel.
  *
- * `*` toggles Kaomoji <-> Clips & Snippets in both stages (`0` also toggles outside Stage 2).
+ * `*` cycles Kaomoji -> Emoji -> Clips & Snippets in both stages (`0` also cycles outside Stage 2).
  */
 fun handleKaomojiWheelNavKey(
     state: KaomojiWheelState,
@@ -527,7 +538,6 @@ fun KaomojiWheelCard(
     val surfaceTint = theme.surfaceTint
     val isDarkTheme = ColorContrast.luminance(theme.cardBgColor.toArgb()) < 0.35
 
-    val headerColor = if (isDarkTheme) theme.appActionColor else plumOutline
     val deepPlumText = if (isDarkTheme) theme.fgTextColor else Color(0xFF4A2E56)
     val selectedVioletText = if (isDarkTheme) theme.fgTextColor else Color(0xFF3A1C44)
     val unselectedGlyphColor = if (isDarkTheme) theme.cardTextColor else Color(0xFF6E4A74)
@@ -609,7 +619,6 @@ fun KaomojiWheelCard(
         ) {
             KaomojiWheelHeader(
                 state = state,
-                headerColor = headerColor,
                 onToggleMode = onToggleMode
             )
 
@@ -688,29 +697,43 @@ fun KaomojiWheelCard(
     }
 }
 
+private val WheelHeaderPillShape = RoundedCornerShape(999.dp)
+
 @Composable
 private fun KaomojiWheelHeader(
     state: KaomojiWheelState,
-    headerColor: Color,
     onToggleMode: () -> Unit
 ) {
-    val isClipMode = state.mode == WheelMode.CLIPBOARD_SNIPPETS
+    val pillFill = ActiveTheme.surface.copy(alpha = 0.96f)
+    val pillBorder = ActiveTheme.cardBorder
+    val titleColor = ActiveTheme.accentDeep
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = if (isClipMode) "— ✂ Clips & Snippets —" else "— ♡ Kaomoji ♡ —",
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            color = headerColor,
-            maxLines = 1,
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
+                .clip(WheelHeaderPillShape)
+                .background(pillFill)
+                .border(1.35.dp, pillBorder, WheelHeaderPillShape)
                 .clickable(onClick = onToggleMode)
-                .padding(horizontal = 2.dp)
-        )
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = when (state.mode) {
+                    WheelMode.KAOMOJI -> "— ♡ Kaomoji ♡ —"
+                    WheelMode.EMOJI -> "— ✿ Emoji ✿ —"
+                    WheelMode.CLIPBOARD_SNIPPETS -> "— ✂ Clips & Snippets —"
+                },
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = titleColor,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -1008,7 +1031,7 @@ private fun BoxScope.WheelPetalLabel(
         )
         Text(
             text = subtitle,
-            fontSize = 8.sp,
+            fontSize = if (state.mode == WheelMode.EMOJI) 11.sp else 8.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             softWrap = false,
@@ -1133,6 +1156,7 @@ private fun KaomojiWheelHubContent(
     helperRose: Color
 ) {
     val isClipMode = state.mode == WheelMode.CLIPBOARD_SNIPPETS
+    val isEmojiMode = state.mode == WheelMode.EMOJI
     val isItemStage = state.stage == WheelStage.ITEM
     val categories = state.categories
     val currentCategory = categories[state.categoryIndex]
@@ -1146,7 +1170,7 @@ private fun KaomojiWheelHubContent(
     ) {
         when {
             !isClipMode && isItemStage -> {
-                val isWideKaomoji = currentKaomoji.length > 13
+                val isWideKaomoji = !isEmojiMode && currentKaomoji.length > 13
                 val displayedKaomoji = rememberSteppedTickerText(
                     text = currentKaomoji,
                     visibleCharCount = 13,
@@ -1161,7 +1185,7 @@ private fun KaomojiWheelHubContent(
                 )
                 Text(
                     text = displayedKaomoji,
-                    fontSize = 13.sp,
+                    fontSize = if (isEmojiMode) 20.sp else 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = activeKaomojiPlum,
                     textAlign = TextAlign.Center,
@@ -1196,7 +1220,7 @@ private fun KaomojiWheelHubContent(
                 )
                 Text(
                     text = currentKaomoji,
-                    fontSize = 13.sp,
+                    fontSize = if (isEmojiMode) 20.sp else 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = activeKaomojiPlum,
                     textAlign = TextAlign.Center,
@@ -1417,7 +1441,6 @@ private fun KaomojiWheelBottomHint(
         derivedStateOf { state.mode to state.stage }
     }
     val (mode, stage) = modeAndStage
-    val isClipMode = mode == WheelMode.CLIPBOARD_SNIPPETS
     val isItemStage = stage == WheelStage.ITEM
     val bottomHintBg = if (isDarkTheme) {
         unfocusedCardBgColor.copy(alpha = 0.85f)
@@ -1433,11 +1456,22 @@ private fun KaomojiWheelBottomHint(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = when {
-                isClipMode && isItemStage -> "1-8: Quick Pick • ◀▶ Browse • Back: Ring"
-                isClipMode -> "D-Pad: Pick • Center: Open • */0 Kaomoji"
-                isItemStage -> "1-0: Quick Pick • ◀▶ Browse • Back: Moods"
-                else -> "D-Pad: Mood • Center: Open • * Clips"
+            text = when (mode) {
+                WheelMode.KAOMOJI -> if (isItemStage) {
+                    "1-0: Quick Pick • ◀▶ Browse • Back: Moods"
+                } else {
+                    "D-Pad: Mood • Center: Open • * Emoji"
+                }
+                WheelMode.EMOJI -> if (isItemStage) {
+                    "1-0: Quick Pick • ◀▶ Browse • Back: Emoji"
+                } else {
+                    "D-Pad: Pick • Center: Open • * Clips"
+                }
+                WheelMode.CLIPBOARD_SNIPPETS -> if (isItemStage) {
+                    "1-8: Quick Pick • ◀▶ Browse • Back: Ring"
+                } else {
+                    "D-Pad: Pick • Center: Open • */0 Kaomoji"
+                }
             },
             fontSize = 9.sp,
             fontWeight = FontWeight.Medium,

@@ -34,11 +34,14 @@ import one.crinklecod.mochibun.data.prefs.MannerModeOption
 import one.crinklecod.mochibun.data.prefs.PreferencesManager
 import one.crinklecod.mochibun.data.repository.BackupRestoreManager
 import one.crinklecod.mochibun.ui.LauncherKeyHandler
+import androidx.compose.ui.Alignment
 import one.crinklecod.mochibun.ui.components.MANNER_MODE_TOAST_DURATION_MS
 import one.crinklecod.mochibun.ui.components.MannerModeToastState
+import one.crinklecod.mochibun.ui.components.clearCornerDecoStampCache
+import one.crinklecod.mochibun.ui.components.cornerDecoDrawableRes
 import one.crinklecod.mochibun.ui.components.mannerModeToastText
-import one.crinklecod.mochibun.ui.components.renderCornerDecoPixels
 import one.crinklecod.mochibun.ui.components.shouldDisplayMannerModeToast
+import one.crinklecod.mochibun.ui.components.shouldMirrorCornerDecoStamp
 import one.crinklecod.mochibun.ui.theme.SystemUiThemeBridge
 import one.crinklecod.mochibun.xposed.systemui.ActiveHookTheme
 
@@ -64,6 +67,20 @@ class Version2102FeaturesTest {
     @Test
     fun cornerDecoStamp_defaultsToNone_cyclesAndPersists() {
         assertEquals(CornerDecoStamp.NONE, PreferencesManager.getCornerDecoStamp(context))
+        assertEquals(
+            listOf(
+                CornerDecoStamp.NONE,
+                CornerDecoStamp.BOW,
+                CornerDecoStamp.CANDY,
+                CornerDecoStamp.FLOWER,
+                CornerDecoStamp.MILK
+            ),
+            CornerDecoStamp.entries
+        )
+        assertEquals("Bow", CornerDecoStamp.BOW.label)
+        assertEquals("Candy", CornerDecoStamp.CANDY.label)
+        assertEquals("Sakura Flower", CornerDecoStamp.FLOWER.label)
+        assertEquals("Strawberry Milk", CornerDecoStamp.MILK.label)
 
         var cur = CornerDecoStamp.NONE
         CornerDecoStamp.entries.forEach { expected ->
@@ -73,47 +90,82 @@ class Version2102FeaturesTest {
         }
         assertEquals(CornerDecoStamp.NONE, cur)
 
-        PreferencesManager.setCornerDecoStamp(context, CornerDecoStamp.STRAWBERRY)
-        assertEquals(CornerDecoStamp.STRAWBERRY, PreferencesManager.getCornerDecoStamp(context))
-        assertEquals(CornerDecoStamp.STRAWBERRY, PreferencesManager.cornerDecoStamp.value)
+        PreferencesManager.setCornerDecoStamp(context, CornerDecoStamp.CANDY)
+        assertEquals(CornerDecoStamp.CANDY, PreferencesManager.getCornerDecoStamp(context))
+        assertEquals(CornerDecoStamp.CANDY, PreferencesManager.cornerDecoStamp.value)
+
+        // Legacy IDs & enum names resolve cleanly without throwing
+        assertEquals(CornerDecoStamp.BOW, CornerDecoStamp.fromId("ribbon_bow"))
+        assertEquals(CornerDecoStamp.BOW, CornerDecoStamp.fromId("RIBBON_BOW"))
+        assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId("strawberry"))
+        assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId("STRAWBERRY"))
+        assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId("pixel_heart"))
+        assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId("PIXEL_HEART"))
+        assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId("star_cluster"))
+        assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId("STAR_CLUSTER"))
         assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId("unknown_id"))
         assertEquals(CornerDecoStamp.NONE, CornerDecoStamp.fromId(null))
     }
 
     @Test
-    fun cornerDecoStamp_pixelBitmapsRenderNonEmptyForAllPresets() {
-        assertNull(renderCornerDecoPixels(CornerDecoStamp.NONE))
-        for (stamp in CornerDecoStamp.entries) {
-            if (stamp == CornerDecoStamp.NONE) continue
-            val pixels = renderCornerDecoPixels(stamp)
-            assertNotNull("Expected pixels for $stamp", pixels)
-            assertEquals(16 * 16, pixels!!.size)
-            assertTrue(
-                "Expected opaque pixels in $stamp",
-                pixels.any { (it ushr 24) == 0xFF }
-            )
+    fun cornerDecoStamp_drawablesMapDistinctlyAndMirrorAsymmetricStampsOnLeftCorner() {
+        assertNull(cornerDecoDrawableRes(CornerDecoStamp.NONE))
+        val expectedRes = mapOf(
+            CornerDecoStamp.BOW to R.drawable.bow_stamp,
+            CornerDecoStamp.CANDY to R.drawable.candy,
+            CornerDecoStamp.FLOWER to R.drawable.flower,
+            CornerDecoStamp.MILK to R.drawable.milk
+        )
+        assertEquals(expectedRes.size, expectedRes.values.toSet().size)
+        for ((stamp, resId) in expectedRes) {
+            assertEquals(resId, cornerDecoDrawableRes(stamp))
         }
+        clearCornerDecoStampCache()
+
+        // TopEnd (right corner) keeps natural orientation for every stamp
+        CornerDecoStamp.entries.forEach { stamp ->
+            assertFalse("Did not expect TopEnd mirror for $stamp", shouldMirrorCornerDecoStamp(stamp, Alignment.TopEnd))
+        }
+        // TopStart (left corner) mirrors only asymmetric stamps (CANDY, MILK)
+        assertFalse(shouldMirrorCornerDecoStamp(CornerDecoStamp.NONE, Alignment.TopStart))
+        assertFalse(shouldMirrorCornerDecoStamp(CornerDecoStamp.BOW, Alignment.TopStart))
+        assertTrue(shouldMirrorCornerDecoStamp(CornerDecoStamp.CANDY, Alignment.TopStart))
+        assertFalse(shouldMirrorCornerDecoStamp(CornerDecoStamp.FLOWER, Alignment.TopStart))
+        assertTrue(shouldMirrorCornerDecoStamp(CornerDecoStamp.MILK, Alignment.TopStart))
     }
 
     @Test
-    fun cornerDecoStamp_backupAndRestoreRoundTrip() {
-        PreferencesManager.setCornerDecoStamp(context, CornerDecoStamp.PIXEL_HEART)
+    fun cornerDecoStamp_backupAndRestoreRoundTripAndLegacyMapping() {
+        PreferencesManager.setCornerDecoStamp(context, CornerDecoStamp.MILK)
         val exportedStr = BackupRestoreManager.createBackupJson(context)
         val exported = JSONObject(exportedStr)
         assertEquals(
-            CornerDecoStamp.PIXEL_HEART.id,
+            CornerDecoStamp.MILK.id,
             exported.getJSONObject("theme").getString("corner_deco_stamp")
         )
 
         PreferencesManager.setCornerDecoStamp(context, CornerDecoStamp.NONE)
         val restoreResult = BackupRestoreManager.restoreBackupJson(context, exportedStr)
         assertTrue(restoreResult.isSuccess)
-        assertEquals(CornerDecoStamp.PIXEL_HEART, PreferencesManager.getCornerDecoStamp(context))
+        assertEquals(CornerDecoStamp.MILK, PreferencesManager.getCornerDecoStamp(context))
+
+        // Older backups with legacy stamp names restore cleanly without throwing
+        val legacyRibbon = JSONObject(exportedStr)
+        legacyRibbon.getJSONObject("theme").put("corner_deco_stamp", "RIBBON_BOW")
+        assertTrue(BackupRestoreManager.restoreBackupJson(context, legacyRibbon.toString()).isSuccess)
+        assertEquals(CornerDecoStamp.BOW, PreferencesManager.getCornerDecoStamp(context))
+
+        for (legacyId in listOf("STRAWBERRY", "PIXEL_HEART", "STAR_CLUSTER", "unknown_stamp")) {
+            val legacyOther = JSONObject(exportedStr)
+            legacyOther.getJSONObject("theme").put("corner_deco_stamp", legacyId)
+            assertTrue(BackupRestoreManager.restoreBackupJson(context, legacyOther.toString()).isSuccess)
+            assertEquals(CornerDecoStamp.NONE, PreferencesManager.getCornerDecoStamp(context))
+        }
 
         // Older backups without corner_deco_stamp default cleanly to NONE
-        val legacy = JSONObject(exportedStr)
-        legacy.getJSONObject("theme").remove("corner_deco_stamp")
-        assertTrue(BackupRestoreManager.restoreBackupJson(context, legacy.toString()).isSuccess)
+        val legacyOmitted = JSONObject(exportedStr)
+        legacyOmitted.getJSONObject("theme").remove("corner_deco_stamp")
+        assertTrue(BackupRestoreManager.restoreBackupJson(context, legacyOmitted.toString()).isSuccess)
         assertEquals(CornerDecoStamp.NONE, PreferencesManager.getCornerDecoStamp(context))
     }
 

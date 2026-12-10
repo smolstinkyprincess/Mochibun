@@ -47,6 +47,7 @@ class MochibunApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        one.crinklecod.mochibun.ui.theme.ensureMochibunMotionDurationScaleInstalled()
         ClamshellManager.init(this)
         val userManager = getSystemService(android.os.UserManager::class.java)
         if (userManager != null && !userManager.isUserUnlocked) {

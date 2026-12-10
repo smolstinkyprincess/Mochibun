@@ -10,7 +10,11 @@ import android.content.Intent
 import android.provider.AlarmClock
 import android.view.KeyEvent
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -72,6 +76,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
@@ -106,7 +112,10 @@ import one.crinklecod.mochibun.ui.theme.*
 import one.crinklecod.mochibun.ui.components.*
 import one.crinklecod.mochibun.pet.PetManager
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // dynamic pastel theme colors provided via LocalLauncherTheme and MochibunThemePalette
 private val FavoriteSquircleShape = RoundedCornerShape(16.dp)
@@ -174,6 +183,25 @@ private val FavoriteSlotHighlight = Color.White.copy(alpha = 0.7f)
 
 private fun favoriteSlotTint(index: Int): Color = FavoriteSlotPastels[index % FavoriteSlotPastels.size]
 
+private data class ChargingSparkleParticle(
+    val dirX: Float,
+    val dirY: Float,
+    val distanceDp: Float,
+    val isHeart: Boolean,
+    val colorSlot: Int
+)
+
+private val ChargingSparkleParticles: List<ChargingSparkleParticle> = List(8) { index ->
+    val angle = (index * (2.0 * PI / 8.0)) - (PI / 8.0)
+    ChargingSparkleParticle(
+        dirX = cos(angle).toFloat(),
+        dirY = sin(angle).toFloat(),
+        distanceDp = if (index % 2 == 0) 38f else 28f,
+        isHeart = index % 2 == 1,
+        colorSlot = index % 3
+    )
+}
+
 /**
  * Main Home Screen composable recreating the kawaii Mochibun layout.
  * Accurately fits 480x800 displays with tight recomposition scopes.
@@ -195,6 +223,7 @@ fun HomeScreen(
     petPillSelectionProvider: () -> Int = { 0 },
     showPetStatsProvider: () -> Boolean = { false },
     mascotReaction: MascotReaction = MascotReaction(),
+    chargingCelebrationSeq: Int = 0,
     onMascotClick: () -> Unit = {},
     onPetPillOptionClick: (Int) -> Unit = {},
     onDismissPetPill: () -> Unit = {},
@@ -259,6 +288,7 @@ fun HomeScreen(
                 isTickerDark = isTickerDark,
                 unreadCount = unreadNotifCount,
                 isTickerRunning = isHomeVisible,
+                chargingCelebrationSeq = chargingCelebrationSeq,
                 onClick = onHeaderClick,
                 onLongClick = onHeaderLongClick
             )
@@ -289,6 +319,7 @@ fun HomeScreen(
                 petPillBounds = petPillBounds,
                 mascotSize = homeMascotSize,
                 mascotReaction = mascotReaction,
+                chargingCelebrationSeq = chargingCelebrationSeq,
                 sharedStep = homeKeitaiStep,
                 onMascotClick = onMascotClick,
                 onPetPillOptionClick = onPetPillOptionClick,
@@ -347,6 +378,7 @@ private fun HomeBannerSlot(
     isTickerDark: Boolean,
     unreadCount: Int,
     isTickerRunning: Boolean,
+    chargingCelebrationSeq: Int,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -360,6 +392,7 @@ private fun HomeBannerSlot(
         isTickerDark = isTickerDark,
         unreadCount = unreadCount,
         isTickerRunning = isTickerRunning,
+        chargingCelebrationSeq = chargingCelebrationSeq,
         onClick = onClick,
         onLongClick = onLongClick
     )
@@ -527,6 +560,7 @@ fun WelcomeHomeBanner(
     isTickerDark: Boolean = false,
     unreadCount: Int = 0,
     isTickerRunning: Boolean = true,
+    chargingCelebrationSeq: Int = 0,
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {}
 ) {
@@ -535,6 +569,29 @@ fun WelcomeHomeBanner(
     val hasCustomBorder = currentCardBorderState().hasCustomBorder
     val effectiveCornerRadius = if (hasCustomBorder) 16.dp else 32.dp
     val pillShape = remember(effectiveCornerRadius) { RoundedCornerShape(effectiveCornerRadius) }
+
+    val pulseScale = remember { Animatable(1f) }
+    var handledChargingSeq by remember { mutableIntStateOf(chargingCelebrationSeq) }
+    LaunchedEffect(chargingCelebrationSeq) {
+        if (chargingCelebrationSeq > handledChargingSeq) {
+            handledChargingSeq = chargingCelebrationSeq
+            pulseScale.snapTo(1f)
+            pulseScale.animateTo(
+                targetValue = 1.16f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            pulseScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessLow
+                )
+            )
+        }
+    }
 
     val greetingText = if (userName.isBlank()) {
         "♡ Welcome home ♡"
@@ -652,7 +709,14 @@ fun WelcomeHomeBanner(
                         unreadCount = unreadCount,
                         color = if (isTickerDark) SubOledInk else theme.greetingColor,
                         running = isTickerRunning,
-                        modifier = Modifier.padding(horizontal = 14.dp)
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .graphicsLayer {
+                                val s = pulseScale.value
+                                scaleX = s
+                                scaleY = s
+                                clip = false
+                            }
                     )
                 } else Text(
                     text = greetingText,
@@ -676,6 +740,12 @@ fun WelcomeHomeBanner(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(x = (-36).dp, y = (-12).dp)
+                .graphicsLayer {
+                    val s = pulseScale.value
+                    scaleX = s
+                    scaleY = s
+                    clip = false
+                }
         )
         Text(
             text = "♡",
@@ -684,6 +754,12 @@ fun WelcomeHomeBanner(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .offset(x = 36.dp, y = (-12).dp)
+                .graphicsLayer {
+                    val s = pulseScale.value
+                    scaleX = s
+                    scaleY = s
+                    clip = false
+                }
         )
 
         // Decorative ribbon bow badge anchored at top-center overlapping the border
@@ -696,7 +772,7 @@ fun WelcomeHomeBanner(
         val cornerStamp = rememberCornerDecoStamp()
         CornerDecoStampBadge(
             stamp = cornerStamp,
-            size = 18.dp,
+            corner = Alignment.TopEnd,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset(x = if (isTickerEnabled) (-4).dp else (-10).dp, y = (-5).dp)
@@ -874,6 +950,7 @@ fun FavoritesCard(
     petPillBounds: PetPillBounds? = null,
     mascotSize: HomeMascotSize = HomeMascotSize.SMALL,
     mascotReaction: MascotReaction = MascotReaction(),
+    chargingCelebrationSeq: Int = 0,
     sharedStep: IntState? = null,
     onMascotClick: () -> Unit = {},
     onPetPillOptionClick: (Int) -> Unit = {},
@@ -1018,7 +1095,7 @@ fun FavoritesCard(
         if (cornerStamp != CornerDecoStamp.NONE) {
             CornerDecoStampBadge(
                 stamp = cornerStamp,
-                size = 18.dp,
+                corner = Alignment.TopStart,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset(x = (-2).dp, y = (-4).dp)
@@ -1047,6 +1124,7 @@ fun FavoritesCard(
             isHomeVisible = isHomeVisible,
             homeFocusAreaProvider = homeFocusAreaProvider,
             mascotReaction = mascotReaction,
+            chargingCelebrationSeq = chargingCelebrationSeq,
             onTap = onMascotClick,
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1232,6 +1310,7 @@ private fun HomeMascotCorner(
     isHomeVisible: Boolean,
     homeFocusAreaProvider: () -> Int,
     mascotReaction: MascotReaction,
+    chargingCelebrationSeq: Int,
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1246,16 +1325,92 @@ private fun HomeMascotCorner(
         derivedStateOf { isHomeVisible && homeFocusAreaProvider() == 4 }
     }
 
-    MochibunnyWithSpeechBubble(
-        baseSlot = moodSlot,
-        frameTick = mascotTick,
-        size = mascotSizeDp,
-        themeTintColor = themeTintColor,
-        isFocused = isMascotFocused,
-        reaction = mascotReaction,
-        onTap = onTap,
+    Box(
         modifier = modifier
-    )
+            .size(mascotSizeDp)
+            .graphicsLayer { clip = false }
+    ) {
+        MochibunnyWithSpeechBubble(
+            baseSlot = moodSlot,
+            frameTick = mascotTick,
+            size = mascotSizeDp,
+            themeTintColor = themeTintColor,
+            isFocused = isMascotFocused,
+            reaction = mascotReaction,
+            onTap = onTap
+        )
+
+        ChargingSparkleBurst(
+            triggerSeq = chargingCelebrationSeq,
+            modifier = Modifier.matchParentSize()
+        )
+    }
+}
+
+@Composable
+private fun ChargingSparkleBurst(
+    triggerSeq: Int,
+    modifier: Modifier = Modifier
+) {
+    var handledSeq by remember { mutableIntStateOf(triggerSeq) }
+    var isActive by remember { mutableStateOf(false) }
+    val progress = remember { Animatable(0f) }
+
+    LaunchedEffect(triggerSeq) {
+        if (triggerSeq > handledSeq) {
+            handledSeq = triggerSeq
+            isActive = true
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
+            )
+            isActive = false
+        }
+    }
+
+    if (!isActive) return
+
+    val theme = LocalLauncherTheme.current
+    val primaryColor = theme.palette.primary
+    val accentDeepColor = ActiveTheme.accentDeep
+    val secondaryColor = theme.palette.outline
+
+    Canvas(
+        modifier = modifier.graphicsLayer { clip = false }
+    ) {
+        val p = progress.value
+        val centerX = size.width * 0.5f
+        val centerY = size.height * 0.45f
+        val alpha = when {
+            p < 0.2f -> (p / 0.2f).coerceIn(0f, 1f)
+            else -> (1f - ((p - 0.2f) / 0.8f)).coerceIn(0f, 1f)
+        }
+        val px = 2.dp.toPx()
+
+        for (i in ChargingSparkleParticles.indices) {
+            val spec = ChargingSparkleParticles[i]
+            val travelPx = spec.distanceDp.dp.toPx() * p
+            val x = centerX + spec.dirX * travelPx
+            val y = centerY + spec.dirY * travelPx - (8.dp.toPx() * p)
+            val baseColor = when (spec.colorSlot) {
+                0 -> primaryColor
+                1 -> accentDeepColor
+                else -> secondaryColor
+            }
+            val color = baseColor.copy(alpha = alpha)
+            if (spec.isHeart) {
+                drawRect(color, Offset(x - 1.5f * px, y - 1.5f * px), Size(px, px))
+                drawRect(color, Offset(x + 0.5f * px, y - 1.5f * px), Size(px, px))
+                drawRect(color, Offset(x - 2.5f * px, y - 0.5f * px), Size(5f * px, px))
+                drawRect(color, Offset(x - 1.5f * px, y + 0.5f * px), Size(3f * px, px))
+                drawRect(color, Offset(x - 0.5f * px, y + 1.5f * px), Size(px, px))
+            } else {
+                drawRect(color, Offset(x - 0.5f * px, y - 1.5f * px), Size(px, 3f * px))
+                drawRect(color, Offset(x - 1.5f * px, y - 0.5f * px), Size(3f * px, px))
+            }
+        }
+    }
 }
 
 @Composable

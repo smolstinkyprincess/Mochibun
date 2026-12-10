@@ -377,6 +377,13 @@ val PET_PETTED_LINES = listOf(
     "best friend ever ♡"
 )
 
+val PET_CHARGING_LINES = listOf(
+    "yay, juice! ⚡♡",
+    "charging snack! 🍓⚡",
+    "full power soon~ ✨",
+    "juiced up! ⚡"
+)
+
 fun noTreatsLines(
     hasStepSensor: Boolean,
     customDialogue: BundleMascotDialogue? = CustomMascotManager.activeDialogue()
@@ -397,6 +404,7 @@ fun selectReactionLine(
     earnedCount: Int = 1,
     customDialogue: BundleMascotDialogue? = CustomMascotManager.activeDialogue(),
     moodOverride: PetMood? = null,
+    systemEvent: MascotSystemEvent? = null,
     chatLine: () -> String
 ): String = when (kind) {
     MascotReactionKind.CHAT -> chatLine()
@@ -412,7 +420,11 @@ fun selectReactionLine(
     MascotReactionKind.PETTED -> pickLineAvoiding(PET_PETTED_LINES, previousLine)
     MascotReactionKind.TREATS_EARNED -> if (earnedCount <= 1) "+1 🍡 treat earned! ♡" else "+$earnedCount 🍡 treats earned! ♡"
     MascotReactionKind.SYSTEM_EVENT -> pickLineAvoiding(
-        petMoodLines(moodOverride ?: PetMood.CONTENT, customDialogue),
+        if (systemEvent == MascotSystemEvent.CHARGER_PLUGGED_IN) {
+            PET_CHARGING_LINES
+        } else {
+            petMoodLines(moodOverride ?: PetMood.CONTENT, customDialogue)
+        },
         previousLine
     )
 }
@@ -652,7 +664,12 @@ fun MochibunnyWithSpeechBubble(
         }
     }
 
-    fun speak(line: String, slot: MascotAnimSlot, playSound: Boolean = true) {
+    fun speak(
+        line: String,
+        slot: MascotAnimSlot,
+        playSound: Boolean = true,
+        reactionDurationMs: Long = MascotAtlasMath.REACTION_MS
+    ) {
         dismissJob?.cancel()
         currentDialogue = line
         lastSpokenLine = line
@@ -661,10 +678,14 @@ fun MochibunnyWithSpeechBubble(
         popAnimKey++
         if (playSound) SoundEffectManager.play(context, SoundEffect.SELECT)
         dismissJob = coroutineScope.launch {
-            // The reaction (and her hop) ends after 2 loops; the line stays up longer to read
-            delay(MascotAtlasMath.REACTION_MS)
+            // The reaction (and her hop) ends after reactionDurationMs (default 2 loops); the line stays up longer to read
+            val activeDuration = reactionDurationMs.coerceAtLeast(0L)
+            delay(activeDuration)
             activeSlot = MascotAnimSlot.IDLE
-            delay(SPEECH_BUBBLE_MS - MascotAtlasMath.REACTION_MS)
+            val remainingBubbleMs = (SPEECH_BUBBLE_MS - activeDuration).coerceAtLeast(0L)
+            if (remainingBubbleMs > 0L) {
+                delay(remainingBubbleMs)
+            }
             currentDialogue = null
         }
     }
@@ -693,12 +714,14 @@ fun MochibunnyWithSpeechBubble(
                 earnedCount = reaction.earnedCount,
                 customDialogue = customDialogue,
                 moodOverride = reaction.moodOverride,
+                systemEvent = reaction.systemEvent,
                 chatLine = chatLine
             )
             speak(
                 line = line,
                 slot = reaction.slotOverride ?: reaction.kind.slot,
-                playSound = reaction.kind != MascotReactionKind.SYSTEM_EVENT
+                playSound = reaction.kind != MascotReactionKind.SYSTEM_EVENT,
+                reactionDurationMs = reaction.reactionDurationMs
             )
         }
     }

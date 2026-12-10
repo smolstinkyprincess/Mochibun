@@ -165,4 +165,65 @@ object KaomojiRepository {
             )
         )
     )
+
+    // Ordered clockwise from 12:00 North for the 8-wedge compass wheel.
+    // Strictly Unicode 13.0 and earlier so every glyph renders natively in Android 12 NotoColorEmoji.ttf.
+    val emojiCategories: List<KaomojiCategory> = listOf(
+        KaomojiCategory(
+            id = "emoji_smileys",
+            title = "Smileys",
+            shortLabel = "Smileys",
+            icon = "😊",
+            items = listOf("😊", "😂", "🥲", "😅", "😉", "😌", "😇", "🥳", "😎", "🤗")
+        ),
+        KaomojiCategory(
+            id = "emoji_love",
+            title = "Love & Hearts",
+            shortLabel = "Love",
+            icon = "❤️",
+            items = listOf("❤️", "💖", "💕", "🥰", "😍", "😘", "💌", "💝", "💓", "💗")
+        ),
+        KaomojiCategory(
+            id = "emoji_cute",
+            title = "Cute Faces",
+            shortLabel = "Cute",
+            icon = "🥺",
+            items = listOf("🥺", "😭", "😳", "🙈", "🙃", "🤭", "😋", "🤪", "😝", "😚")
+        ),
+        KaomojiCategory(
+            id = "emoji_sparkle",
+            title = "Sparkle & Sweet",
+            shortLabel = "Sparkle",
+            icon = "✨",
+            items = listOf("✨", "🌸", "🎀", "🌷", "🍓", "🍑", "🧋", "🍰", "🦋", "🌈")
+        ),
+        KaomojiCategory(
+            id = "emoji_sleepy",
+            title = "Sleepy & Cozy",
+            shortLabel = "Sleepy",
+            icon = "😴",
+            items = listOf("😴", "💤", "🥱", "😪", "🌙", "⭐", "☁️", "🧸", "🍵", "🕯️")
+        ),
+        KaomojiCategory(
+            id = "emoji_vibes",
+            title = "Vibes & Hands",
+            shortLabel = "Vibes",
+            icon = "🙌",
+            items = listOf("🙌", "👏", "👍", "✌️", "🤞", "🙏", "💪", "🤝", "👀", "💯")
+        ),
+        KaomojiCategory(
+            id = "emoji_shock",
+            title = "Shock & Drama",
+            shortLabel = "Shock",
+            icon = "😱",
+            items = listOf("😱", "🤯", "😮", "😨", "😬", "🙄", "😤", "💀", "🤦", "❓")
+        ),
+        KaomojiCategory(
+            id = "emoji_critters",
+            title = "Critters & Luck",
+            shortLabel = "Critters",
+            icon = "🐰",
+            items = listOf("🐰", "🐱", "🐶", "🐻", "🐼", "🦊", "🐸", "🐥", "🐾", "🍀")
+        )
+    )
 }

@@ -161,6 +161,7 @@ internal class LauncherKeyHandler(
         val nativeEvent = event.nativeKeyEvent
 
         val isHome = !inputState.drawerOpen &&
+            !inputState.isDrawerExiting &&
             !inputState.anyModalOpen &&
             (inputState.pendingTargetPage == null || inputState.pendingTargetPage == 1) &&
             pagerState.currentPage == 1 &&
@@ -301,6 +302,18 @@ internal class LauncherKeyHandler(
             homeHoldJob?.cancel()
             homeHoldJob = null
             return isDpadOrActionKey(nativeEvent.keyCode)
+        }
+
+        if (state.isDrawerExiting) {
+            homeTracker.wasActive = false
+            homeHoldJob?.cancel()
+            homeHoldJob = null
+            return isDpadOrActionKey(nativeEvent.keyCode) ||
+                nativeEvent.keyCode == KeyEvent.KEYCODE_F4 ||
+                nativeEvent.keyCode == KeyEvent.KEYCODE_BACK ||
+                nativeEvent.keyCode == KeyEvent.KEYCODE_ESCAPE ||
+                nativeEvent.keyCode == KeyEvent.KEYCODE_APP_SWITCH ||
+                nativeEvent.keyCode == KeyEvent.KEYCODE_MENU
         }
 
         if (state.isHomeScreenActive) {

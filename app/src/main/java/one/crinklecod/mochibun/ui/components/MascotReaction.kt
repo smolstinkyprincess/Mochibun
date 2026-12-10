@@ -40,4 +40,6 @@ data class MascotReaction(
     val earnedCount: Int = 0,
     val moodOverride: PetMood? = null,
     val slotOverride: MascotAnimSlot? = null,
+    val systemEvent: MascotSystemEvent? = null,
+    val reactionDurationMs: Long = MascotAtlasMath.REACTION_MS,
 )

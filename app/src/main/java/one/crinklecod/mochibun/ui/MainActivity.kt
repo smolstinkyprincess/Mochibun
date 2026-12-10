@@ -522,6 +522,7 @@ class MainActivity : ComponentActivity() {
 
         scheduleThemeBroadcast(onlyIfChanged = false)
         enableEdgeToEdge()
+        one.crinklecod.mochibun.ui.theme.ensureMochibunMotionDurationScaleInstalled()
         setContent {
             MochibunTheme {
                 MainLauncher(

@@ -561,7 +561,7 @@ fun NowPlayingCard(
         if (cornerStamp != CornerDecoStamp.NONE) {
             CornerDecoStampBadge(
                 stamp = cornerStamp,
-                size = 18.dp,
+                corner = Alignment.TopEnd,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset(x = (-4).dp, y = (-7).dp)

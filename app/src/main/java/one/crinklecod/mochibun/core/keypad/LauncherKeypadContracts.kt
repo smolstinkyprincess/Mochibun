@@ -50,7 +50,8 @@ data class LauncherKeypadState(
     /** Mochibunny's Feed / Pet / Chat pill is visible on Home (focus may move to other Home areas while open). */
     val isPetPillOpen: Boolean = false,
     /** Selected pill option: [PET_PILL_FEED], [PET_PILL_PET] or [PET_PILL_CHAT]. */
-    val petPillSelectedIndex: Int = PET_PILL_FEED
+    val petPillSelectedIndex: Int = PET_PILL_FEED,
+    val isDrawerExiting: Boolean = false
 ) {
     val isSidePageActive: Boolean
         get() = (currentPage == 0 || currentPage == 2) && !drawerOpen && !anyModalOpen
@@ -183,22 +184,27 @@ fun poundHoldAction(state: LauncherKeypadState): PoundHoldAction = when {
     else -> PoundHoldAction.NONE
 }
 
-/** What the `#`-hold radial wheel is showing. `*` or `0` flips between the two. */
+/** What the `#`-hold radial wheel is showing. `*` (or `0` outside Stage 2) cycles modes. */
 enum class WheelMode {
     KAOMOJI,
+    EMOJI,
     CLIPBOARD_SNIPPETS;
 
-    fun toggled(): WheelMode = if (this == KAOMOJI) CLIPBOARD_SNIPPETS else KAOMOJI
+    fun next(): WheelMode = when (this) {
+        KAOMOJI -> EMOJI
+        EMOJI -> CLIPBOARD_SNIPPETS
+        CLIPBOARD_SNIPPETS -> KAOMOJI
+    }
 }
 
-/** `*` (keypad or numpad) toggles between Kaomoji and Clips & Snippets in every wheel stage. */
+/** `*` (keypad or numpad) cycles between Kaomoji, Emoji, and Clips & Snippets in every wheel stage. */
 fun isWheelStarToggleKey(keyCode: Int): Boolean = when (keyCode) {
     android.view.KeyEvent.KEYCODE_STAR,
     android.view.KeyEvent.KEYCODE_NUMPAD_MULTIPLY -> true
     else -> false
 }
 
-/** `*` / `0` (keypad or numpad) switch the wheel between Kaomoji and Clips & Snippets. */
+/** `*` / `0` (keypad or numpad) cycle wheel mode outside Stage 2. */
 fun isWheelModeToggleKey(keyCode: Int): Boolean = when (keyCode) {
     android.view.KeyEvent.KEYCODE_STAR,
     android.view.KeyEvent.KEYCODE_0,

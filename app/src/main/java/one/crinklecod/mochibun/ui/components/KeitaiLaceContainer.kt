@@ -343,7 +343,7 @@ fun KeitaiLaceContainer(
         if (hasCornerStamp) {
             CornerDecoStampBadge(
                 stamp = cornerStamp,
-                size = 18.dp,
+                corner = Alignment.TopEnd,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset(x = (-1).dp, y = (-1).dp)

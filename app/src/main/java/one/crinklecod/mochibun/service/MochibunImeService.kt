@@ -331,6 +331,7 @@ class MochibunImeService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
+        one.crinklecod.mochibun.ui.theme.ensureMochibunMotionDurationScaleInstalled()
         // Compose resolves its owners from the root view, so the IME window's decor needs them too
         window?.window?.decorView?.let { attachOwners(it) }
         window?.window?.let { applyFloatingWindowStyle(it) }
@@ -365,7 +366,9 @@ class MochibunImeService : InputMethodService() {
                 }
                 CompositionLocalProvider(
                     LocalLauncherTheme provides imeTheme,
-                    LocalTextStyle provides imeTextStyle
+                    LocalTextStyle provides imeTextStyle,
+                    one.crinklecod.mochibun.ui.theme.LocalMochibunMotionDurationScale provides
+                        one.crinklecod.mochibun.ui.theme.MochibunMotionDurationScale
                 ) {
                     Box(
                         modifier = Modifier
@@ -865,7 +868,7 @@ class MochibunImeService : InputMethodService() {
     }
 
     private fun confirmKaomojiWheel() {
-        // Kaomoji, or the full clip / snippet text in Clips & Snippets mode
+        // Kaomoji, emoji, or the full clip / snippet text in Clips & Snippets mode
         val text = kaomojiWheelState?.currentText.orEmpty()
         closeKaomojiWheel()
         if (text.isNotBlank()) {

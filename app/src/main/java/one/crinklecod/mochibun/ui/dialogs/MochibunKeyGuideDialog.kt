@@ -290,7 +290,7 @@ internal enum class KeyGuideKey(
         launcherTap = "Open Launcher Menu",
         launcherHold = "Open Quick Memo",
         typingTap = "Commit word & insert Space",
-        typingHold = "Kaomoji Wheel (D-Pad mood → 1–0 pick, * = Clips)"
+        typingHold = "Kaomoji / Emoji / Clips Wheel (* cycles modes, 1–0 pick)"
     );
 
     val remapKeyCode: Int?
