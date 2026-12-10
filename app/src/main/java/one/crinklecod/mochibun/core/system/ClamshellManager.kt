@@ -297,7 +297,7 @@ object ClamshellManager {
         if (allowScreenOffFallback) {
             if (!awake) {
                 fallbackScreenOffSinceOpen = true
-            } else if (fallbackScreenOffSinceOpen) {
+            } else if (fallbackScreenOffSinceOpen && !_state.value.isClosed) {
                 fallbackScreenOffSinceOpen = false
                 lastPendingOpenActionUptimeMs = uptimeMillisProvider()
                 _pendingOpenActionSequence.value++

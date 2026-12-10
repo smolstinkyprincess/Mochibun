@@ -72,7 +72,10 @@ internal object HardwareInputPrefs {
     private val _isSoftKeyNavEnabled = MutableStateFlow(DEFAULT_SOFT_KEY_NAV_ENABLED)
     val isSoftKeyNavEnabled: StateFlow<Boolean> = _isSoftKeyNavEnabled.asStateFlow()
 
-    fun reload(prefs: SharedPreferences) {
+    private val _lastLaunchedPackage = MutableStateFlow<String?>(null)
+    val lastLaunchedPackage: StateFlow<String?> = _lastLaunchedPackage.asStateFlow()
+
+    fun reload(prefs: SharedPreferences, selfPackageName: String? = null) {
         _isDpadWrapAround.value = prefs.getBoolean(
             KEY_DPAD_WRAP_AROUND,
             DEFAULT_DPAD_WRAP_AROUND
@@ -88,6 +91,13 @@ internal object HardwareInputPrefs {
             KEY_SOFT_KEY_NAV_ENABLED,
             DEFAULT_SOFT_KEY_NAV_ENABLED
         )
+        val savedLastPkg = prefs.getString(KEY_LAST_LAUNCHED_PACKAGE, null)?.trim()
+        _lastLaunchedPackage.value =
+            if (savedLastPkg.isNullOrEmpty() || (selfPackageName != null && savedLastPkg == selfPackageName)) {
+                null
+            } else {
+                savedLastPkg
+            }
     }
 
     /** `#` is the fixed, always-on Kaomoji Wheel trigger (hold). */
@@ -185,6 +195,21 @@ internal object HardwareInputPrefs {
         val pkg = packageName?.trim()
         if (pkg.isNullOrEmpty() || pkg == context.packageName) return
         getPrefs(context).edit().putString(KEY_LAST_LAUNCHED_PACKAGE, pkg).apply()
+        _lastLaunchedPackage.value = pkg
+    }
+
+    fun clearLastLaunchedPackage(context: Context) {
+        getPrefs(context).edit().remove(KEY_LAST_LAUNCHED_PACKAGE).apply()
+        _lastLaunchedPackage.value = null
+    }
+
+    fun clearLastLaunchedPackageIfMatches(context: Context, packageName: String?): Boolean {
+        val target = packageName?.trim()
+        if (target.isNullOrEmpty()) return false
+        val current = getLastLaunchedPackage(context) ?: return false
+        if (current != target) return false
+        clearLastLaunchedPackage(context)
+        return true
     }
 
     fun setDpadBoundaryHaptics(context: Context, enabled: Boolean) {

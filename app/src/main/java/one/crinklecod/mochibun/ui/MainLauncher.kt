@@ -1,5 +1,6 @@
 package one.crinklecod.mochibun.ui
 
+import com.android.quickstep.RecentTasksManager
 import one.crinklecod.mochibun.service.VirtualCursorService
 import one.crinklecod.mochibun.core.system.ClamshellManager
 import one.crinklecod.mochibun.data.prefs.LidOpenAction
@@ -515,6 +516,7 @@ fun MainLauncher(
     // Flip open / non-root wake action: waits until MainActivity is resumed and Keyguard is unlocked
     // so Android 12 never silently blocks startActivity() behind the lockscreen or background state,
     // and waits for any pending close-reset to clear activeModal first.
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(
         pendingOpenActionSeq,
         handledCloseSeq,
@@ -541,18 +543,27 @@ fun MainLauncher(
         if (!fresh || activeModal != null) return@LaunchedEffect
 
         val action = PreferencesManager.getLidOpenAction(context)
-        val lastPkg = launcherVm.lastLaunchedPackage ?: PreferencesManager.getLastLaunchedPackage(context)
-        val resumeIntent = if (
-            action == LidOpenAction.RESUME_LAST_APP &&
-            !lastPkg.isNullOrEmpty() &&
-            lastPkg != context.packageName
-        ) {
-            context.packageManager.getLaunchIntentForPackage(lastPkg)
-        } else null
-        val resumed = resumeIntent != null && try {
-            context.startActivity(resumeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        } catch (_: Exception) {
+        val resumed = if (action == LidOpenAction.RESUME_LAST_APP) {
+            val recentPkg = withContext(Dispatchers.IO) {
+                RecentTasksManager(context.applicationContext).getMostRecentActivePackage()
+            }
+            val fallbackPkg = launcherVm.refreshLastLaunchedPackage()
+            val candidates = listOfNotNull(recentPkg, fallbackPkg).distinct()
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                candidates.any { pkg ->
+                    if (pkg.isEmpty() || pkg == context.packageName) return@any false
+                    val resumeIntent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return@any false
+                    try {
+                        context.startActivity(resumeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            } else {
+                false
+            }
+        } else {
             false
         }
         if (resumed) {

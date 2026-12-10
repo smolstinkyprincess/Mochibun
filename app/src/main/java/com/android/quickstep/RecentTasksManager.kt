@@ -21,6 +21,7 @@ import android.app.ActivityManager
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
@@ -162,6 +163,236 @@ class RecentTasksManager(context: Context) {
 
         Log.d(TAG, "getRecentTasks completed: ${result.size} tasks survived filtering")
         return result
+    }
+
+    /**
+     * Queries the task stack for the most recent non-launcher, non-SystemUI package that still has
+     * live activities (for [one.crinklecod.mochibun.data.prefs.LidOpenAction.RESUME_LAST_APP]).
+     * Skips icon/thumbnail decoding so lid-open wake stays lightweight.
+     */
+    fun getMostRecentActivePackage(): String? = getMostRecentActivePackage(
+        canLaunch = { pkg -> packageManager.getLaunchIntentForPackage(pkg) != null },
+        dumpsysProvider = null
+    )
+
+    internal fun getMostRecentActivePackage(
+        canLaunch: (String) -> Boolean,
+        dumpsysProvider: (() -> List<String>?)?
+    ): String? {
+        val currentPackage = appContext.packageName
+        val defaultHomePackage = resolveDefaultHomePackage()
+
+        // 1. Standard ActivityManager path (returns third-party tasks only if caller has privileges)
+        try {
+            @Suppress("DEPRECATION")
+            val recentTasks = activityManager.getRecentTasks(
+                MAX_ACTIVE_TASK_QUERY,
+                ActivityManager.RECENT_IGNORE_UNAVAILABLE
+            )
+            if (recentTasks != null) {
+                for (rawInfo in recentTasks) {
+                    val taskId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        rawInfo.taskId
+                    } else {
+                        @Suppress("DEPRECATION")
+                        rawInfo.persistentId
+                    }
+                    if (taskId < 0) continue
+                    val isAlive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        rawInfo.isRunning
+                    } else {
+                        rawInfo.numActivities > 0
+                    }
+                    if (!isAlive) continue
+
+                    val baseIntent = rawInfo.baseIntent ?: continue
+                    if (baseIntent.hasCategory(Intent.CATEGORY_HOME)) continue
+
+                    val component = baseIntent.component ?: rawInfo.origActivity ?: rawInfo.topActivity
+                    val pkgName = component?.packageName ?: baseIntent.`package` ?: continue
+                    if (isExcludedFromResume(pkgName, currentPackage, defaultHomePackage)) continue
+                    if (canLaunch(pkgName)) return pkgName
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Standard getRecentTasks failed in getMostRecentActivePackage: ${e.message}")
+        }
+
+        // 2. Root fallback via dumpsys activity recents (Android 12 third-party caller isolation)
+        val lines = if (dumpsysProvider != null) {
+            dumpsysProvider()
+        } else if (RootShell.isSuBinaryPresent() && RootShell.isGranted() != false) {
+            val shellResult = RootShell.executeBlocking("dumpsys activity recents")
+            if (shellResult.isSuccess) shellResult.stdout else null
+        } else {
+            null
+        }
+
+        if (!lines.isNullOrEmpty()) {
+            return parseMostRecentActivePackageFromDumpsys(
+                lines = lines,
+                currentPackage = currentPackage,
+                defaultHomePackage = defaultHomePackage,
+                canLaunch = canLaunch
+            )
+        }
+        return null
+    }
+
+    internal fun parseMostRecentActivePackageFromDumpsys(
+        lines: List<String>,
+        currentPackage: String,
+        defaultHomePackage: String?,
+        canLaunch: (String) -> Boolean
+    ): String? {
+        var inRecentTaskBlock = false
+        var currentTaskId = -1
+        var currentPkg = ""
+        var isExcludedTaskType = false
+        var hasZeroActivities = false
+        var sawAffinityFallbackPkg = ""
+
+        fun evaluateCurrentTask(): String? {
+            val resolvedPkg = currentPkg.ifEmpty { sawAffinityFallbackPkg }
+            if (
+                currentTaskId > 0 &&
+                resolvedPkg.isNotEmpty() &&
+                !isExcludedTaskType &&
+                !hasZeroActivities &&
+                !isExcludedFromResume(resolvedPkg, currentPackage, defaultHomePackage) &&
+                canLaunch(resolvedPkg)
+            ) {
+                return resolvedPkg
+            }
+            return null
+        }
+
+        fun resetCurrent() {
+            inRecentTaskBlock = true
+            currentTaskId = -1
+            currentPkg = ""
+            isExcludedTaskType = false
+            hasZeroActivities = false
+            sawAffinityFallbackPkg = ""
+        }
+
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (
+                trimmed.startsWith("Visible recent tasks:") ||
+                trimmed.startsWith("Hidden tasks:") ||
+                trimmed.startsWith("Raw recent tasks:") ||
+                (!trimmed.startsWith("* Recent #") && trimmed.startsWith("* Task{"))
+            ) {
+                evaluateCurrentTask()?.let { return it }
+                break
+            }
+
+            if (trimmed.startsWith("* Recent #")) {
+                evaluateCurrentTask()?.let { return it }
+                resetCurrent()
+
+                if (trimmed.contains("Task{")) {
+                    val afterTask = trimmed.substringAfter("Task{")
+                    if (afterTask.contains("#")) {
+                        val idStr = afterTask.substringAfter("#").substringBefore(" ").substringBefore("}")
+                        currentTaskId = idStr.toIntOrNull() ?: -1
+                    }
+                }
+                val typeMatch = TYPE_REGEX.find(trimmed)
+                if (typeMatch != null) {
+                    val type = typeMatch.groupValues[1]
+                    if (type == "home" || type == "recents" || type == "assistant") {
+                        isExcludedTaskType = true
+                    }
+                }
+                val szMatch = SZ_REGEX.find(trimmed)
+                if (szMatch != null && (szMatch.groupValues[1].toIntOrNull() ?: 1) <= 0) {
+                    hasZeroActivities = true
+                }
+                val affHeaderMatch = HEADER_AFFINITY_REGEX.find(trimmed)
+                if (affHeaderMatch != null) {
+                    val pkg = extractPackageFromAffinity(affHeaderMatch.groupValues[1])
+                    if (pkg.isNotEmpty()) {
+                        sawAffinityFallbackPkg = pkg
+                    }
+                }
+            } else if (inRecentTaskBlock) {
+                if (trimmed.startsWith("taskId=")) {
+                    val tid = trimmed.substringAfter("taskId=").substringBefore(" ").toIntOrNull()
+                    if (tid != null && tid > 0) {
+                        currentTaskId = tid
+                    }
+                } else if (trimmed.startsWith("mActivityComponent=")) {
+                    val comp = trimmed.substringAfter("mActivityComponent=").trim()
+                    if (comp.contains("/")) {
+                        currentPkg = comp.substringBefore("/")
+                    }
+                } else if (trimmed.startsWith("intent=")) {
+                    if (trimmed.contains("android.intent.category.HOME")) {
+                        isExcludedTaskType = true
+                    }
+                    if (currentPkg.isEmpty()) {
+                        val cmpMatch = CMP_REGEX.find(trimmed)
+                        if (cmpMatch != null) {
+                            currentPkg = cmpMatch.groupValues[1]
+                        } else {
+                            val pkgMatch = PKG_REGEX.find(trimmed)
+                            if (pkgMatch != null) {
+                                currentPkg = pkgMatch.groupValues[1]
+                            }
+                        }
+                    }
+                } else if (trimmed.startsWith("affinity=") && currentPkg.isEmpty()) {
+                    val aff = trimmed.substringAfter("affinity=").trim()
+                    val pkg = extractPackageFromAffinity(aff)
+                    if (pkg.isNotEmpty() && !pkg.contains(" ")) {
+                        currentPkg = pkg
+                    }
+                } else if (trimmed.startsWith("numActivities=")) {
+                    val count = trimmed.substringAfter("numActivities=").substringBefore(" ").toIntOrNull()
+                    if (count != null && count <= 0) {
+                        hasZeroActivities = true
+                    }
+                } else if (trimmed == "mActivities=[]") {
+                    hasZeroActivities = true
+                }
+            }
+        }
+
+        return evaluateCurrentTask()
+    }
+
+    private fun extractPackageFromAffinity(raw: String): String {
+        val firstPart = raw.substringBefore(":")
+        return if (firstPart.isNotEmpty() && firstPart.all { it.isDigit() }) {
+            raw.substringAfter(":").substringBefore(":")
+        } else {
+            firstPart
+        }
+    }
+
+    private fun resolveDefaultHomePackage(): String? {
+        return try {
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isExcludedFromResume(
+        pkgName: String,
+        currentPackage: String,
+        defaultHomePackage: String?
+    ): Boolean {
+        if (pkgName.isBlank()) return true
+        if (pkgName == currentPackage) return true
+        if (pkgName == SYSTEM_UI_PACKAGE) return true
+        if (pkgName == "android") return true
+        if (defaultHomePackage != null && pkgName == defaultHomePackage) return true
+        return false
     }
 
     /**
@@ -580,6 +811,7 @@ class RecentTasksManager(context: Context) {
 
         // 3. Kill the associated application process so memory is truly freed
         if (!packageName.isNullOrEmpty() && packageName != appContext.packageName) {
+            PreferencesManager.clearLastLaunchedPackageIfMatches(appContext, packageName)
             try {
                 activityManager.killBackgroundProcesses(packageName)
             } catch (e: Exception) {
@@ -615,7 +847,11 @@ class RecentTasksManager(context: Context) {
 
     companion object {
         private const val TAG = "RecentTasksManager"
+        private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+        private const val MAX_ACTIVE_TASK_QUERY = 10
         private val TYPE_REGEX = Regex("type=(\\w+)")
+        private val SZ_REGEX = Regex("\\bsz=(\\d+)")
+        private val HEADER_AFFINITY_REGEX = Regex("\\bA=([^\\s}]+)")
         private val CMP_REGEX = Regex("cmp=([a-zA-Z0-9._]+)/([a-zA-Z0-9._$]+)")
         private val PKG_REGEX = Regex("pkg=([a-zA-Z0-9._]+)")
 

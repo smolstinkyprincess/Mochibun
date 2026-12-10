@@ -550,7 +550,7 @@ object PreferencesManager {
         val prefs = getPrefs(context)
         SystemAccessPrefs.reload(prefs)
         AppearancePrefs.reload(prefs)
-        HardwareInputPrefs.reload(prefs)
+        HardwareInputPrefs.reload(prefs, context.packageName)
         SoundPrefs.reload(prefs)
         LidLedPrefs.reload(prefs)
         QuickMemoPrefs.reload(prefs)
@@ -718,11 +718,20 @@ object PreferencesManager {
     fun setLidOpenAction(context: Context, action: LidOpenAction) =
         HardwareInputPrefs.setLidOpenAction(context, action)
 
+    val lastLaunchedPackage: StateFlow<String?>
+        get() = HardwareInputPrefs.lastLaunchedPackage
+
     fun getLastLaunchedPackage(context: Context): String? =
         HardwareInputPrefs.getLastLaunchedPackage(context)
 
     fun setLastLaunchedPackage(context: Context, packageName: String?) =
         HardwareInputPrefs.setLastLaunchedPackage(context, packageName)
+
+    fun clearLastLaunchedPackage(context: Context) =
+        HardwareInputPrefs.clearLastLaunchedPackage(context)
+
+    fun clearLastLaunchedPackageIfMatches(context: Context, packageName: String?): Boolean =
+        HardwareInputPrefs.clearLastLaunchedPackageIfMatches(context, packageName)
 
     fun isLidCloseSnapSoundEnabled(context: Context): Boolean =
         SoundPrefs.isLidCloseSnapSoundEnabled(context)

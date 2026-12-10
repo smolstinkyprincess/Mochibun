@@ -3,6 +3,7 @@ package one.crinklecod.mochibun.ui
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
@@ -210,8 +211,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     var kawaiiIconNames by mutableStateOf<List<String>>(emptyList())
         private set
 
+    var lastLaunchedPackage: String? by mutableStateOf(PreferencesManager.getLastLaunchedPackage(context))
+        private set
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key == PreferencesManager.KEY_LAST_LAUNCHED_PACKAGE) {
+            lastLaunchedPackage = PreferencesManager.getLastLaunchedPackage(context)
+        }
+    }
+
     init {
         // Initialize preferences and cached states
+        PreferencesManager.getPrefs(context).registerOnSharedPreferenceChangeListener(prefsListener)
         hiddenPackages = PreferencesManager.getHiddenPackages(context)
         favoriteFolders = PreferencesManager.loadFavoriteFolders(context)
         val loadedKeys = PreferencesManager.getFavoriteItemKeys(context)
@@ -229,6 +240,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 loadApps()
             }
         }
+        viewModelScope.launch {
+            PreferencesManager.lastLaunchedPackage.drop(1).collect { pkg ->
+                lastLaunchedPackage = pkg
+            }
+        }
+    }
+
+    override fun onCleared() {
+        PreferencesManager.getPrefs(context).unregisterOnSharedPreferenceChangeListener(prefsListener)
+        super.onCleared()
     }
 
     private var installTimesLoaded = false
@@ -258,8 +279,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         return nextMode
     }
 
-    var lastLaunchedPackage: String? by mutableStateOf(PreferencesManager.getLastLaunchedPackage(context))
-        private set
+    fun refreshLastLaunchedPackage(): String? {
+        val fresh = PreferencesManager.getLastLaunchedPackage(context)
+        if (lastLaunchedPackage != fresh) {
+            lastLaunchedPackage = fresh
+        }
+        return fresh
+    }
 
     fun recordAppLaunch(packageName: String) {
         if (packageName.isNotBlank() &&
