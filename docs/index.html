@@ -180,7 +180,7 @@
     .candy--blue { background: linear-gradient(180deg, #DDE3FF, var(--periwinkle)); }
     .candy:hover { transform: translateY(-3px) scale(1.05) rotate(-1.5deg); box-shadow: var(--shadow-plush-hover); }
 
-    /* 🐰 floating pocket pet bubble */
+    /* 🐰 floating changelog bubble */
     .pet-bubble {
       position: relative;
       display: flex;
@@ -231,11 +231,12 @@
       border-radius: var(--radius-pill);
       margin-bottom: 0.3rem;
     }
-    .pet-bubble p { font-size: 0.92rem; line-height: 1.5; margin: 0.15rem 0; }
+    .pet-bubble p, .pet-bubble li { font-size: 0.92rem; line-height: 1.5; margin: 0.15rem 0; }
     .pet-bubble code { font-size: 0.85em; }
 
     @media (max-width: 600px) {
       .pet-bubble { flex-direction: column; text-align: center; padding: 1rem 1.1rem; }
+      .pet-bubble ul { text-align: left; }
     }
 
     /* 〰️ cloud dividers */
@@ -317,7 +318,7 @@
     }
     .tiny-note a { color: var(--strawberry-deep); font-weight: 700; }
 
-    /* 🌷 setup cards */
+    /* 🌷 setup cards & feature grid */
     .setup-cards {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -335,8 +336,28 @@
     .setup-card:nth-child(even) { border-color: var(--powder-blue); }
     .setup-card h3 { font-family: var(--font-display); margin: 0 0 0.6rem; }
     .setup-card ol, .setup-card p { margin: 0.4rem 0; font-size: 0.95rem; line-height: 1.5; }
+    .setup-card ol { padding-left: 1.25rem; }
     .setup-card li { margin-bottom: 0.35rem; }
     .setup-card a { color: var(--strawberry-deep); font-weight: 700; }
+
+    .feature-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.2rem;
+      margin-top: 1.2rem;
+    }
+    .feature-card {
+      background: var(--card);
+      border: 2px solid var(--lavender-haze);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-soft);
+      padding: 1.15rem 1.4rem;
+      color: var(--cocoa);
+    }
+    .feature-card:nth-child(even) { border-color: var(--whisper-pink); }
+    .feature-card h3 { font-family: var(--font-display); font-size: 1.05rem; margin: 0 0 0.4rem; }
+    .feature-card p { margin: 0; font-size: 0.93rem; line-height: 1.5; }
+    .feature-card a { color: var(--strawberry-deep); font-weight: 700; }
 
     /* 🌙 footer */
     .site-footer {
@@ -407,230 +428,251 @@
 </head>
 <body>
 
-  <!-- shared cloud shape -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
-      <symbol id="cloud" viewBox="0 0 140 80">
-        <path fill="#FFFFFF" d="M34 72c-16 0-28-10-28-24 0-13 10-23 23-24 4-13 16-21 30-21 13 0 24 7 29 18 3-1 6-2 9-2 14 0 25 10 26 23 9 2 15 9 15 17 0 8-7 13-17 13H34z"/>
-      </symbol>
-    </defs>
-  </svg>
+<!-- shared cloud shape -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="cloud" viewBox="0 0 140 80">
+      <path fill="#FFFFFF" d="M34 72c-16 0-28-10-28-24 0-13 10-23 23-24 4-13 16-21 30-21 13 0 24 7 29 18 3-1 6-2 9-2 14 0 25 10 26 23 9 2 15 9 15 17 0 8-7 13-17 13H34z"/>
+    </symbol>
+  </defs>
+</svg>
 
-  <!-- 🍡 hero -->
-  <header class="hero">
-    <div class="hero-decor" aria-hidden="true">
-      <svg class="cloud cloud-1 float"><use href="#cloud"/></svg>
-      <svg class="cloud cloud-2 float"><use href="#cloud"/></svg>
-      <svg class="cloud cloud-3 float"><use href="#cloud"/></svg>
-      <span class="star star-1 twinkle">✦</span>
-      <span class="star star-2 twinkle">✧</span>
-      <span class="star star-3 twinkle">★</span>
+<!-- 🍡 hero -->
+<header class="hero">
+  <div class="hero-decor" aria-hidden="true">
+    <svg class="cloud cloud-1 float"><use href="#cloud"/></svg>
+    <svg class="cloud cloud-2 float"><use href="#cloud"/></svg>
+    <svg class="cloud cloud-3 float"><use href="#cloud"/></svg>
+    <span class="star star-1 twinkle">✦</span>
+    <span class="star star-2 twinkle">✧</span>
+    <span class="star star-3 twinkle">★</span>
+  </div>
+
+  <div class="wrap">
+    <span class="welcome-ribbon">౨ৎ for the ALT Mive Style Folder ౨ৎ</span>
+    <h1>Mochibun <span class="jp">もちぶん</span></h1>
+    <p class="tagline">A pastel T9 launcher, keitai keyboard, and virtual cursor made for the ALT Mive Style Folder (AT-M120). Everyday basics work on a stock phone, and root + LSPosed unlock the extras: pastel SystemUI, faster taps, and Lid LED Studio for drawing your own light shows on the outer lid ♡</p>
+
+    <div class="pet-bubble">
+      <span class="pet-bunny" aria-hidden="true">🍡</span>
+      <div>
+        <span class="pet-new" id="changelog-badge">what's new in v2.10.4 ✨</span>
+        <ul id="changelog-list" style="margin: 0.45rem 0 0; padding-left: 1.15rem; line-height: 1.55;">
+          <li><b>Emoji Mode in # Wheel:</b> Cycle Kaomoji → Emoji → Clips with * and quick-pick with 1–9/0, plus a high-contrast header pill.</li>
+          <li><b>Unified Recents Borders:</b> Recents task cards now match your active procedural card border style.</li>
+          <li><b>Keitai Animations:</b> Added smooth App Drawer slide, page parallax, Recents fan-out, and charging sparkle animations.</li>
+        </ul>
+      </div>
     </div>
 
-    <div class="wrap">
-      <span class="welcome-ribbon">౨ৎ for the ALT Mive Style Folder ౨ৎ</span>
-      <h1>Mochibun <span class="jp">もちぶん</span></h1>
-      <p class="tagline">A pastel T9 launcher, keitai keyboard, and virtual cursor made for the ALT Mive Style Folder (AT-M120). Everyday basics work on a stock phone, and root + LSPosed unlock the extras: pastel SystemUI, faster taps, and Lid LED Studio for drawing your own light shows on the outer lid ♡</p>
+    <ul class="candy-pills">
+      <li><a class="candy candy--pink" id="download-btn" href="https://github.com/smolstinkyprincess/Mochibun/releases/latest">🍡 download latest APK</a></li>
+      <li><a class="candy candy--blue" href="https://github.com/smolstinkyprincess/Mochibun" target="_blank" rel="noopener">🧵 view on GitHub</a></li>
+    </ul>
+  </div>
 
-      <div class="pet-bubble">
-        <span class="pet-bunny" aria-hidden="true">🍡</span>
-        <div>
-          <span class="pet-new" id="changelog-badge">what's new in v2.10.4 ✨</span>
-          <ul id="changelog-list" style="margin: 0.45rem 0 0; padding-left: 1.15rem; line-height: 1.55;">
-            <li><b>Emoji Mode in # Wheel:</b> Cycle Kaomoji → Emoji → Clips with * and quick-pick with 1–9/0, plus a high-contrast header pill.</li>
-            <li><b>Unified Recents Borders:</b> Recents task cards now match your active procedural card border style.</li>
-            <li><b>Keitai Animations:</b> Added smooth App Drawer slide, page parallax, Recents fan-out, and charging sparkle animations.</li>
-          </ul>
-        </div>
+  <div class="divider" aria-hidden="true">
+    <svg viewBox="0 0 1440 70" preserveAspectRatio="none"><path fill="#EAF4FC" d="M0 40c60-30 120-30 180 0s120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0v30H0z"/></svg>
+  </div>
+</header>
+
+<main>
+  <!-- 🖼️ screenshots -->
+  <section class="peek" aria-labelledby="shots-title">
+    <div class="wrap">
+      <h2 class="section-title" id="shots-title">✦ interface showcase ✦</h2>
+      <p class="section-sub">a little peek at every corner of the launcher</p>
+
+      <ul class="polaroids">
+        <li class="polaroid"><figure>
+          <img src="screenshots/1_home.png" alt="Mochibun home screen" width="480" height="800" loading="lazy">
+          <figcaption>home screen</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/2_appdrawer.png" alt="Mochibun app drawer" width="480" height="800" loading="lazy">
+          <figcaption>app drawer</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/3_recents.png" alt="Mochibun recents" width="480" height="800" loading="lazy">
+          <figcaption>recents</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/4_folder.png" alt="Mochibun folders" width="480" height="800" loading="lazy">
+          <figcaption>folders</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/5_scrapbook.png" alt="Mochibun freeform scrapbook widgets" width="480" height="800" loading="lazy">
+          <figcaption>scrapbook widgets</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/6_notifs.png" alt="Mochibun notifications" width="480" height="800" loading="lazy">
+          <figcaption>notifications</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/7_wheel.png" alt="Mochibun kaomoji wheel" width="480" height="800" loading="lazy">
+          <figcaption>kaomoji wheel</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/8_settings.png" alt="Mochibun settings" width="480" height="800" loading="lazy">
+          <figcaption>settings</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/9_lidledstudio1.png" alt="Mochibun lid led studio library" width="480" height="800" loading="lazy">
+          <figcaption>lid led studio</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/10_lidledstudio2.png" alt="Mochibun lid led step maker" width="480" height="800" loading="lazy">
+          <figcaption>lid light step maker</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/lid_led_showcase.gif" alt="Real AT-M120 outer lid LEDs playing custom animations" style="object-fit: cover;" loading="lazy">
+          <figcaption>real lid leds ✨</figcaption>
+        </figure></li>
+        <li class="polaroid"><figure>
+          <img src="screenshots/11_systemui.png" alt="Mochibun system ui theme" width="480" height="800" loading="lazy">
+          <figcaption>system ui theme</figcaption>
+        </figure></li>
+      </ul>
+
+      <!-- balanced 2-column setup cards -->
+      <div class="setup-cards">
+        <article class="setup-card">
+          <h3>🌷 standard setup (no root, the default)</h3>
+          <p>mochibun works right out of the box on a stock flip phone. root-only settings stay hidden so things stay tidy. open <b>settings › permissions &amp; root</b> and walk the little checklist:</p>
+          <ol>
+            <li><b>default home app</b>: pick mochibun as your home.</li>
+            <li><b>display over other apps</b>: lets the cursor float above everything.</li>
+            <li><b>mochibun cursor &amp; keys</b> (optional accessibility helper): cursor clicks &amp; scrolls in touch-only apps, plus keypad shortcuts for recents &amp; quick settings (<code>canRetrieveWindowContent="false"</code> — never reads screen text; see <a href="https://github.com/smolstinkyprincess/Mochibun/blob/main/PRIVACY.md">PRIVACY.md</a>).</li>
+            <li><b>notification access</b> (optional): powers now playing and the notifications page.</li>
+          </ol>
+          <p>📟 <b>other flip phones</b>: installs on android 8.1+ (<code>minSdk 27</code>, <code>armeabi-v7a</code> 32-bit/dual-ABI ARM) like kyocera <code>902KC</code> / <code>KYF42</code>. the AT-M120 (android 12) is still home base, so other phones are community-untested. no F4 side key? pick a <b>cursor toggle key</b> in <b>Settings › Virtual Cursor</b> ♡</p>
+        </article>
+
+        <article class="setup-card">
+          <h3>🔮 optional root &amp; lsposed perks</h3>
+          <p>rooted with magisk + lsposed? turn on <b>Show Root Options</b> at the bottom of settings › permissions &amp; root to wake up visual key remapping right on the interactive AT-M120 keypad diagram, optional system-wide Magisk font sync for <code>.mochibundle</code> fonts, media volume lock, in-place wi-fi/bluetooth toggles, outer lid leds, and pastel systemui.</p>
+          <p>✨ <b>lid led studio</b>! draw your own 5-window light shows for the outer lid, step by step with 7 keitai swatches (or design them in the <a href="https://crinklecod.one/Mochibun/community/workshop.html">online workshop</a>). set one for notifications and one for charging, test them live, and swap them as <code>.mochibunled</code> files ♡</p>
+          <p>the <a href="https://github.com/smolstinkyprincess/Mochibun/blob/main/docs/m120_root_setup.md">AT-M120 root setup guide</a> walks you through it ✨</p>
+        </article>
       </div>
 
-      <ul class="candy-pills">
-        <li><a class="candy candy--pink" id="download-btn" href="https://github.com/smolstinkyprincess/Mochibun/releases/latest">🍡 download latest APK</a></li>
-        <li><a class="candy candy--blue" href="https://github.com/smolstinkyprincess/Mochibun" target="_blank" rel="noopener">🧵 view on GitHub</a></li>
-      </ul>
+      <!-- balanced 2x2 feature highlights grid -->
+      <div class="feature-cards">
+        <article class="feature-card">
+          <h3>⌨️ predictive t9 &amp; # wheel</h3>
+          <p>tap <code>*</code> to cycle predictive T9 and multi-tap modes, load custom <code>.tsv</code> or <code>.txt</code> dictionaries alongside the built-in English wordlist, and let offline word learning pick up words you type. hold <code>#</code> anywhere for kaomoji, emoji, and clipboard clips ♡</p>
+        </article>
+
+        <article class="feature-card">
+          <h3>📒 scrapbook widgets page</h3>
+          <p>press <code>*</code> (or hold <code>OK</code>) for arrange mode, then move, resize, and overlap your cards with the d-pad like a little collage. includes 3 collage presets, 2 slots to save your own layouts, and custom die-cut stickers ♡</p>
+        </article>
+
+        <article class="feature-card">
+          <h3>🕹️ j2me .jar games</h3>
+          <p>pick a <code>.jar</code> folder in <b>settings › behavior</b> to list classic java me games (with extracted MIDlet icons) in your app drawer, favorites, and folders, and launch straight into <b>AbyssME</b> or <b>J2ME Loader</b> with synced AT-M120 keymaps ♡</p>
+        </article>
+
+        <article class="feature-card">
+          <h3>🐰 pocket pet &amp; bundles</h3>
+          <p>care for your built-in <b>mochibunny</b> pet—earn treats by clearing notifs, plugging in to charge, and taking steps (on supported hardware)! swap full <code>.mochibundle</code> themes &amp; mascots in the <a href="https://crinklecod.one/Mochibun/community/workshop.html">bundle workshop</a> or <a href="https://crinklecod.one/Mochibun/community/">community gallery ♡</a></p>
+        </article>
+      </div>
     </div>
 
     <div class="divider" aria-hidden="true">
-      <svg viewBox="0 0 1440 70" preserveAspectRatio="none"><path fill="#EAF4FC" d="M0 40c60-30 120-30 180 0s120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0v30H0z"/></svg>
+      <svg viewBox="0 0 1440 70" preserveAspectRatio="none"><path fill="#DCD3F5" d="M0 40c60-30 120-30 180 0s120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0v30H0z"/></svg>
     </div>
-  </header>
+  </section>
+</main>
 
-  <main>
-    <!-- 🖼️ screenshots -->
-    <section class="peek" aria-labelledby="shots-title">
-      <div class="wrap">
-        <h2 class="section-title" id="shots-title">✦ interface showcase ✦</h2>
-        <p class="section-sub">a little peek at every corner of the launcher</p>
-
-        <ul class="polaroids">
-          <li class="polaroid"><figure>
-            <img src="screenshots/1_home.png" alt="Mochibun home screen" width="480" height="800" loading="lazy">
-            <figcaption>home screen</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/2_appdrawer.png" alt="Mochibun app drawer" width="480" height="800" loading="lazy">
-            <figcaption>app drawer</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/3_recents.png" alt="Mochibun recents" width="480" height="800" loading="lazy">
-            <figcaption>recents</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/4_folder.png" alt="Mochibun folders" width="480" height="800" loading="lazy">
-            <figcaption>folders</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/5_scrapbook.png" alt="Mochibun freeform scrapbook widgets" width="480" height="800" loading="lazy">
-            <figcaption>scrapbook widgets</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/6_notifs.png" alt="Mochibun notifications" width="480" height="800" loading="lazy">
-            <figcaption>notifications</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/7_wheel.png" alt="Mochibun kaomoji wheel" width="480" height="800" loading="lazy">
-            <figcaption>kaomoji wheel</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/8_settings.png" alt="Mochibun settings" width="480" height="800" loading="lazy">
-            <figcaption>settings</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/9_lidledstudio1.png" alt="Mochibun lid led studio library" width="480" height="800" loading="lazy">
-            <figcaption>lid led studio</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/10_lidledstudio2.png" alt="Mochibun lid led step maker" width="480" height="800" loading="lazy">
-            <figcaption>lid light step maker</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/lid_led_showcase.gif" alt="Real AT-M120 outer lid LEDs playing custom animations" style="object-fit: cover;" loading="lazy">
-            <figcaption>real lid leds ✨</figcaption>
-          </figure></li>
-          <li class="polaroid"><figure>
-            <img src="screenshots/11_systemui.png" alt="Mochibun system ui theme" width="480" height="800" loading="lazy">
-            <figcaption>system ui theme</figcaption>
-          </figure></li>
-        </ul>
-
-        <div class="setup-cards">
-          <article class="setup-card">
-            <h3>🌷 standard setup (no root, the default)</h3>
-            <p>mochibun works right out of the box on a stock flip phone. root-only settings stay hidden so things stay tidy. open <b>settings › permissions &amp; root</b> and walk the little checklist:</p>
-            <ol>
-              <li><b>default home app</b>: pick mochibun as your home.</li>
-              <li><b>display over other apps</b>: lets the cursor float above everything.</li>
-              <li><b>mochibun cursor &amp; keys</b> (optional accessibility helper): cursor clicks &amp; scrolls in touch-only apps, plus keypad shortcuts for recents &amp; quick settings (<code>canRetrieveWindowContent="false"</code> — never reads screen text; see <a href="https://github.com/smolstinkyprincess/Mochibun/blob/main/PRIVACY.md">PRIVACY.md</a>).</li>
-              <li><b>notification access</b> (optional): powers now playing and the notifications page.</li>
-            </ol>
-            <p>⌨️ <b>predictive t9</b>: tap <code>*</code> to cycle predictive T9 and multi-tap modes, load custom <code>.tsv</code> or <code>.txt</code> dictionaries alongside the built-in English wordlist, and let offline word learning pick up words you type ♡</p>
-            <p>📒 <b>scrapbook widgets page</b>: press <code>*</code> (or hold <code>OK</code>) for arrange mode, then move, resize, and overlap your cards with the d-pad like a little collage. 3 collage presets + 2 slots to save your own layouts ♡</p>
-            <p>🕹️ <b>j2me .jar games</b>: pick a <code>.jar</code> folder in <b>settings › behavior</b> to list classic java me games (with extracted MIDlet icons) in your app drawer, favorites, and folders, and launch straight into <b>AbyssME</b> or <b>J2ME Loader</b>. you can also capture your AT-M120 key mappings &amp; aspect-fit scaling template and sync it across games automatically ♡</p>
-            <p>🐰 <b>pocket pet</b>: take care of your own built-in <b>mochibunny</b> pet! earn treats by clearing notifs, plugging in to charge, and taking steps(on supported hardware)</p>
-            <p>📟 <b>other flip phones</b>: installs on android 8.1+ (<code>minSdk 27</code>, <code>armeabi-v7a</code> 32-bit/dual-ABI ARM) like kyocera <code>902KC</code> / <code>KYF42</code>. the AT-M120 (android 12) is still home base, so other phones are community-untested. no F4 side key? pick a <b>cursor toggle key</b> in <b>Settings › Virtual Cursor</b> ♡</p>
-          </article>
-          <article class="setup-card">
-            <h3>🔮 optional root &amp; lsposed perks</h3>
-            <p>rooted with magisk + lsposed? turn on <b>Show Root Options</b> at the bottom of settings › permissions &amp; root to wake up visual key remapping right on the interactive AT-M120 keypad diagram, optional system-wide Magisk font sync for <code>.mochibundle</code> fonts, media volume lock, in-place wi-fi/bluetooth toggles, outer lid leds, and pastel systemui.</p>
-            <p>✨ <b>lid led studio</b>! draw your own 5-window light shows for the outer lid, step by step with 7 keitai swatches (or design them in the <a href="https://crinklecod.one/Mochibun/community/workshop.html">online workshop</a>). set one for notifications and one for charging, test them live, and swap them as <code>.mochibunled</code> files ♡</p>
-            <p>the <a href="https://github.com/smolstinkyprincess/Mochibun/blob/main/docs/m120_root_setup.md">AT-M120 root setup guide</a> walks you through it ✨</p>
-          </article>
-        </div>
-      </div>
-
-      <div class="divider" aria-hidden="true">
-        <svg viewBox="0 0 1440 70" preserveAspectRatio="none"><path fill="#DCD3F5" d="M0 40c60-30 120-30 180 0s120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0 120-30 180 0 120 30 180 0v30H0z"/></svg>
-      </div>
-    </section>
-  </main>
-
-  <!-- 🌙 footer -->
-  <footer class="site-footer">
-    <div class="wrap">
-      <span class="moon float" aria-hidden="true">🌙</span>
-      <h2>sweet dreams, little flip phone</h2>
-      <ul class="candy-pills">
-        <li><a class="candy candy--pink" href="https://crinklecod.one">🍡 crinklecod.one</a></li>
-        <li><a class="candy candy--butter" href="https://crinklecod.one/Mochibun/community/">🐰 community themes &amp; mascots</a></li>
-        <li><a class="candy candy--blue" href="https://github.com/smolstinkyprincess" target="_blank" rel="noopener">🌷 GitHub</a></li>
-      </ul>
-      <p>made with stardust, ♡ &amp; eepy magic · licensed under Apache 2.0 · <a href="https://liberapay.com/crinklecodone/" target="_blank" rel="noopener">support on liberapay ♡</a></p>
-    </div>
-  </footer>
-
-  <!-- 🌈 drifting sky behind everything -->
-  <div class="sky" aria-hidden="true">
-    <div class="sky-tint"></div>
-    <span class="sprinkle" style="--x:8%;--d:28s;--delay:-4s">✦</span>
-    <span class="sprinkle" style="--x:24%;--d:33s;--delay:-18s">♡</span>
-    <span class="sprinkle" style="--x:41%;--d:30s;--delay:-9s">✧</span>
-    <span class="sprinkle" style="--x:58%;--d:36s;--delay:-25s">🍡</span>
-    <span class="sprinkle" style="--x:74%;--d:27s;--delay:-13s">✦</span>
-    <span class="sprinkle" style="--x:91%;--d:32s;--delay:-2s">♡</span>
+<!-- 🌙 footer -->
+<footer class="site-footer">
+  <div class="wrap">
+    <span class="moon float" aria-hidden="true">🌙</span>
+    <h2>sweet dreams, little flip phone</h2>
+    <ul class="candy-pills">
+      <li><a class="candy candy--pink" href="https://crinklecod.one">🍡 crinklecod.one</a></li>
+      <li><a class="candy candy--butter" href="https://crinklecod.one/Mochibun/community/">🐰 community themes &amp; mascots</a></li>
+      <li><a class="candy candy--blue" href="https://github.com/smolstinkyprincess" target="_blank" rel="noopener">🌷 GitHub</a></li>
+    </ul>
+    <p>made with stardust, ♡ &amp; eepy magic · licensed under Apache 2.0 · <a href="https://liberapay.com/crinklecodone/" target="_blank" rel="noopener">support on liberapay ♡</a></p>
   </div>
+</footer>
 
-  <script>
-    // point the download button at the newest APK and load the latest Fastlane changelog
-    (async () => {
-      const repo = 'smolstinkyprincess/Mochibun';
-      try {
-        const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
-        if (!res.ok) return;
-        const release = await res.json();
+<!-- 🌈 drifting sky behind everything -->
+<div class="sky" aria-hidden="true">
+  <div class="sky-tint"></div>
+  <span class="sprinkle" style="--x:8%;--d:28s;--delay:-4s">✦</span>
+  <span class="sprinkle" style="--x:24%;--d:33s;--delay:-18s">♡</span>
+  <span class="sprinkle" style="--x:41%;--d:30s;--delay:-9s">✧</span>
+  <span class="sprinkle" style="--x:58%;--d:36s;--delay:-25s">🍡</span>
+  <span class="sprinkle" style="--x:74%;--d:27s;--delay:-13s">✦</span>
+  <span class="sprinkle" style="--x:91%;--d:32s;--delay:-2s">♡</span>
+</div>
 
-        // 1. Update download button
-        const apk = (release.assets || []).find((a) => a.name.endsWith('.apk'));
-        const btn = document.getElementById('download-btn');
-        if (btn && apk) {
-          btn.href = apk.browser_download_url;
-          btn.textContent = `🍡 download ${release.tag_name} (${(apk.size / (1024 * 1024)).toFixed(1)} MB)`;
-        }
+<script>
+  // point the download button at the newest APK and load the latest Fastlane changelog
+  (async () => {
+    const repo = 'smolstinkyprincess/Mochibun';
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
+      if (!res.ok) return;
+      const release = await res.json();
 
-        // 2. Load matching Fastlane changelog (<versionCode>.txt)
-        const badgeEl = document.getElementById('changelog-badge');
-        const listEl = document.getElementById('changelog-list');
-        if (!badgeEl || !listEl) return;
-
-        const gradleRes = await fetch(`https://raw.githubusercontent.com/${repo}/main/app/build.gradle.kts`);
-        if (!gradleRes.ok) return;
-        const gradleText = await gradleRes.text();
-        const codeMatch = gradleText.match(/versionCode\s*=\s*(\d+)/);
-        if (!codeMatch) return;
-
-        const logRes = await fetch(
-          `https://raw.githubusercontent.com/${repo}/main/fastlane/metadata/android/en-US/changelogs/${codeMatch[1]}.txt`
-        );
-        if (!logRes.ok) return;
-        const rawText = await logRes.text();
-
-        const items = rawText
-          .split('\n')
-          .map((l) => l.trim())
-          .filter((l) => l.startsWith('- '))
-          .map((l) => l.slice(2));
-
-        if (items.length > 0) {
-          badgeEl.textContent = `what's new in ${release.tag_name} ✨`;
-          listEl.innerHTML = '';
-          items.forEach((item) => {
-            const li = document.createElement('li');
-            const colonIdx = item.indexOf(':');
-            if (colonIdx > 0 && colonIdx < 40) {
-              const strong = document.createElement('b');
-              strong.textContent = item.slice(0, colonIdx + 1);
-              li.appendChild(strong);
-              li.appendChild(document.createTextNode(item.slice(colonIdx + 1)));
-            } else {
-              li.textContent = item;
-            }
-            listEl.appendChild(li);
-          });
-        }
-      } catch (err) {
-        console.warn('falling back to static release info', err);
+      // 1. Update download button
+      const apk = (release.assets || []).find((a) => a.name.endsWith('.apk'));
+      const btn = document.getElementById('download-btn');
+      if (btn && apk) {
+        btn.href = apk.browser_download_url;
+        btn.textContent = `🍡 download ${release.tag_name} (${(apk.size / (1024 * 1024)).toFixed(1)} MB)`;
       }
-    })();
-  </script>
+
+      // 2. Load matching Fastlane changelog (<versionCode>.txt)
+      const badgeEl = document.getElementById('changelog-badge');
+      const listEl = document.getElementById('changelog-list');
+      if (!badgeEl || !listEl) return;
+
+      const gradleRes = await fetch(`https://raw.githubusercontent.com/${repo}/main/app/build.gradle.kts`);
+      if (!gradleRes.ok) return;
+      const gradleText = await gradleRes.text();
+      const codeMatch = gradleText.match(/versionCode\s*=\s*(\d+)/);
+      if (!codeMatch) return;
+
+      const logRes = await fetch(
+        `https://raw.githubusercontent.com/${repo}/main/fastlane/metadata/android/en-US/changelogs/${codeMatch[1]}.txt`
+      );
+      if (!logRes.ok) return;
+      const rawText = await logRes.text();
+
+      const items = rawText
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('- '))
+        .map((l) => l.slice(2));
+
+      if (items.length > 0) {
+        badgeEl.textContent = `what's new in ${release.tag_name} ✨`;
+        listEl.innerHTML = '';
+        items.forEach((item) => {
+          const li = document.createElement('li');
+          const colonIdx = item.indexOf(':');
+          if (colonIdx > 0 && colonIdx < 40) {
+            const strong = document.createElement('b');
+            strong.textContent = item.slice(0, colonIdx + 1);
+            li.appendChild(strong);
+            li.appendChild(document.createTextNode(item.slice(colonIdx + 1)));
+          } else {
+            li.textContent = item;
+          }
+          listEl.appendChild(li);
+        });
+      }
+    } catch (err) {
+      console.warn('falling back to static release info', err);
+    }
+  })();
+</script>
 
 </body>
 </html>
