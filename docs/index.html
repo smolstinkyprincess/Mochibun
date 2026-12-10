@@ -432,13 +432,16 @@
       <h1>Mochibun <span class="jp">もちぶん</span></h1>
       <p class="tagline">A pastel T9 launcher, keitai keyboard, and virtual cursor made for the ALT Mive Style Folder (AT-M120). Everyday basics work on a stock phone, and root + LSPosed unlock the extras: pastel SystemUI, faster taps, and Lid LED Studio for drawing your own light shows on the outer lid ♡</p>
 
-        <div class="pet-bubble">
-          <span class="pet-bunny" aria-hidden="true">🐰</span>
-          <div>
-            <span class="pet-new">mochibunny &amp; community packs ✨</span>
-            <p><b>mochibunny is your pocket pet!</b> press center on her (or tap her) for a <b>feed / pet / chat</b> pill. she earns treats from your steps (on supported phones), cleared notifications, and charging ♡</p>
-            <p>pack your whole setup into an all-in-one <code>.mochibundle</code>—palette, greeting, custom font (<code>font.ttf</code>/<code>font.otf</code>), keypad sound pack (<code>sounds/&lt;cue&gt;.ogg</code>), wallpaper, cursor, 9-slice border &amp; 8-row <code>mascot_atlas.png</code> + dialogue—in the <a href="https://crinklecod.one/Mochibun/community/workshop.html" style="color: var(--strawberry-deep); font-weight: 800;">bundle workshop</a>, or grab packs from the <a href="https://crinklecod.one/Mochibun/community/" style="color: var(--strawberry-deep); font-weight: 800;">community gallery ♡</a></p>
-          </div>
+      <div class="pet-bubble">
+        <span class="pet-bunny" aria-hidden="true">🍡</span>
+        <div>
+          <span class="pet-new" id="changelog-badge">what's new in v2.10.4 ✨</span>
+          <ul id="changelog-list" style="margin: 0.45rem 0 0; padding-left: 1.15rem; line-height: 1.55;">
+            <li><b>Emoji Mode in # Wheel:</b> Cycle Kaomoji → Emoji → Clips with * and quick-pick with 1–9/0, plus a high-contrast header pill.</li>
+            <li><b>Unified Recents Borders:</b> Recents task cards now match your active procedural card border style.</li>
+            <li><b>Keitai Animations:</b> Added smooth App Drawer slide, page parallax, Recents fan-out, and charging sparkle animations.</li>
+          </ul>
+        </div>
       </div>
 
       <ul class="candy-pills">
@@ -520,11 +523,10 @@
               <li><b>mochibun cursor &amp; keys</b> (optional accessibility helper): cursor clicks &amp; scrolls in touch-only apps, plus keypad shortcuts for recents &amp; quick settings (<code>canRetrieveWindowContent="false"</code> — never reads screen text; see <a href="https://github.com/smolstinkyprincess/Mochibun/blob/main/PRIVACY.md">PRIVACY.md</a>).</li>
               <li><b>notification access</b> (optional): powers now playing and the notifications page.</li>
             </ol>
-            <p><b>screen-off flip reset</b> tidies everything back to home whenever the screen goes dark, so closing the flip feels clean even without root ♡</p>
-            <p>🎀 <b>keitai polish</b>: folders open as a sticker tray sitting atop the clouds, the settings hub wears crisp 1-bit docomo pixel icons with 1–9 keypad jump keys, and the interactive <b>key guide</b> lights up real buttons live across launcher &amp; typing tabs.</p>
             <p>⌨️ <b>predictive t9</b>: tap <code>*</code> to cycle predictive T9 and multi-tap modes, load custom <code>.tsv</code> or <code>.txt</code> dictionaries alongside the built-in English wordlist, and let offline word learning pick up words you type ♡</p>
-            <p>📒 <b>scrapbook widgets page</b>: press <code>*</code> (or hold <code>OK</code>) for arrange mode, then move, resize, and overlap your cards with the d-pad like a little collage. add washi tape, polaroid corner tape, or a puffy bow/heart to any card, scatter puffy or 1-bit docomo stickers around, tuck in a ruled <b>sticky note</b> synced with quick memo, and enjoy the <b>minidisc</b> now playing deck and candy-block system monitor. 3 collage presets + 2 slots to save your own layouts ♡</p>
+            <p>📒 <b>scrapbook widgets page</b>: press <code>*</code> (or hold <code>OK</code>) for arrange mode, then move, resize, and overlap your cards with the d-pad like a little collage. 3 collage presets + 2 slots to save your own layouts ♡</p>
             <p>🕹️ <b>j2me .jar games</b>: pick a <code>.jar</code> folder in <b>settings › behavior</b> to list classic java me games (with extracted MIDlet icons) in your app drawer, favorites, and folders, and launch straight into <b>AbyssME</b> or <b>J2ME Loader</b>. you can also capture your AT-M120 key mappings &amp; aspect-fit scaling template and sync it across games automatically ♡</p>
+            <p>🐰 <b>pocket pet</b>: take care of your own built-in <b>mochibunny</b> pet! earn treats by clearing notifs, plugging in to charge, and taking steps(on supported hardware)</p>
             <p>📟 <b>other flip phones</b>: installs on android 8.1+ (<code>minSdk 27</code>, <code>armeabi-v7a</code> 32-bit/dual-ABI ARM) like kyocera <code>902KC</code> / <code>KYF42</code>. the AT-M120 (android 12) is still home base, so other phones are community-untested. no F4 side key? pick a <b>cursor toggle key</b> in <b>Settings › Virtual Cursor</b> ♡</p>
           </article>
           <article class="setup-card">
@@ -568,20 +570,64 @@
   </div>
 
   <script>
-    // point the download button straight at the newest APK (falls back to the releases page)
+    // point the download button at the newest APK and load the latest Fastlane changelog
     (async () => {
+      const repo = 'smolstinkyprincess/Mochibun';
       try {
-        const res = await fetch('https://api.github.com/repos/smolstinkyprincess/Mochibun/releases/latest');
+        const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`);
         if (!res.ok) return;
         const release = await res.json();
+
+        // 1. Update download button
         const apk = (release.assets || []).find((a) => a.name.endsWith('.apk'));
         const btn = document.getElementById('download-btn');
         if (btn && apk) {
           btn.href = apk.browser_download_url;
           btn.textContent = `🍡 download ${release.tag_name} (${(apk.size / (1024 * 1024)).toFixed(1)} MB)`;
         }
+
+        // 2. Load matching Fastlane changelog (<versionCode>.txt)
+        const badgeEl = document.getElementById('changelog-badge');
+        const listEl = document.getElementById('changelog-list');
+        if (!badgeEl || !listEl) return;
+
+        const gradleRes = await fetch(`https://raw.githubusercontent.com/${repo}/main/app/build.gradle.kts`);
+        if (!gradleRes.ok) return;
+        const gradleText = await gradleRes.text();
+        const codeMatch = gradleText.match(/versionCode\s*=\s*(\d+)/);
+        if (!codeMatch) return;
+
+        const logRes = await fetch(
+          `https://raw.githubusercontent.com/${repo}/main/fastlane/metadata/android/en-US/changelogs/${codeMatch[1]}.txt`
+        );
+        if (!logRes.ok) return;
+        const rawText = await logRes.text();
+
+        const items = rawText
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('- '))
+          .map((l) => l.slice(2));
+
+        if (items.length > 0) {
+          badgeEl.textContent = `what's new in ${release.tag_name} ✨`;
+          listEl.innerHTML = '';
+          items.forEach((item) => {
+            const li = document.createElement('li');
+            const colonIdx = item.indexOf(':');
+            if (colonIdx > 0 && colonIdx < 40) {
+              const strong = document.createElement('b');
+              strong.textContent = item.slice(0, colonIdx + 1);
+              li.appendChild(strong);
+              li.appendChild(document.createTextNode(item.slice(colonIdx + 1)));
+            } else {
+              li.textContent = item;
+            }
+            listEl.appendChild(li);
+          });
+        }
       } catch (err) {
-        console.warn('falling back to the latest release link', err);
+        console.warn('falling back to static release info', err);
       }
     })();
   </script>
