@@ -57,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -111,6 +110,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 
 
 internal const val LID_OPEN_ACTION_FRESHNESS_MS = 4_000L
@@ -616,7 +616,7 @@ fun MainLauncher(
         openAwakeSeq = openAwakeSeq,
         onEmitSystemEvent = { event ->
             val isChargingPlugIn = event == MascotSystemEvent.CHARGER_PLUGGED_IN
-            if (isChargingPlugIn) {
+            if (isChargingPlugIn && isActivityResumed && nav.isHomeVisible) {
                 chargingCelebrationSeq++
             }
             mascotReaction = MascotReaction(
@@ -858,7 +858,7 @@ fun MainLauncher(
                     }
                     scaleX = overscanScale
                     scaleY = overscanScale
-                    translationX = -normalizedPagerOffset * maxDriftPx
+                    translationX = (-normalizedPagerOffset * maxDriftPx).roundToInt().toFloat()
                 }
             }
 
@@ -1032,16 +1032,19 @@ fun MainLauncher(
                 // Widget Arrange mode owns the D-pad; a stray swipe mustn't flip pages mid-edit
                 userScrollEnabled = !drawerOpen && !nav.isDrawerExiting && !anyModalOpen && !isWidgetArrangeActive
             ) { page ->
-                val pageDepthModifier = Modifier.graphicsLayer {
-                    val pageOffset =
-                        (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
-                    val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
-                    val pageScale = 1f - (0.035f * absOffset)
-                    scaleX = pageScale
-                    scaleY = pageScale
-                    alpha = 1f - (0.18f * absOffset)
-                    clip = false
-                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                val pageDepthModifier = remember(pagerState, page) {
+                    Modifier.graphicsLayer {
+                        val pageOffset =
+                            ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .coerceIn(-1f, 1f)
+                        val absOffset = pageOffset.absoluteValue
+                        val pageScale = 1f - (0.03f * absOffset)
+                        scaleX = pageScale
+                        scaleY = pageScale
+                        translationX = (pageOffset * 12.dp.toPx()).roundToInt().toFloat()
+                        alpha = 1f
+                        clip = false
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -1063,42 +1066,35 @@ fun MainLauncher(
                         }
 
                         1 -> {
-                            val isDrawerSettledOpen by remember(nav) {
-                                derivedStateOf {
-                                    nav.drawerVisibleState.currentState &&
-                                        nav.drawerVisibleState.targetState
-                                }
-                            }
-                            if (!isDrawerSettledOpen) {
-                                HomeScreen(
-                                    context = context,
-                                    favoriteItems = favoriteItems,
-                                    userName = userName,
-                                    selectedFavoriteIndexProvider = selectedFavoriteIndexProvider,
-                                    folderIconRefreshKey = launcherVm.folderIconRefreshKey,
-                                    homeFocusAreaProvider = homeFocusAreaProvider,
-                                    isHomeScreenActive = isHomeScreenActive,
-                                    isHomeVisible = isHomeVisible,
-                                    isPetPillOpenProvider = isPetPillOpenProvider,
-                                    petPillSelectionProvider = petPillSelectionProvider,
-                                    showPetStatsProvider = showPetStatsProvider,
-                                    mascotReaction = mascotReaction,
-                                    chargingCelebrationSeq = chargingCelebrationSeq,
-                                    onMascotClick = onHomeMascotClick,
-                                    onPetPillOptionClick = onHomePetPillOptionClick,
-                                    onDismissPetPill = onHomeDismissPetPill,
-                                    onHeaderClick = onHomeHeaderClick,
-                                    onHeaderLongClick = onHomeHeaderLongClick,
-                                    onAppClick = onHomeAppClick,
-                                    onAppLongClick = onHomeAppLongClick,
-                                    onFolderClick = onHomeFolderClick,
-                                    onFolderLongClick = onHomeFolderLongClick,
-                                    onOpenDrawer = onHomeOpenDrawer,
-                                    onNavigateToStats = onHomeNavigateToStats,
-                                    onNavigateToNotifications = onHomeNavigateToNotifications,
-                                    onFavoritePageChange = onHomeFavoritePageChange
-                                )
-                            }
+                            HomeScreen(
+                                context = context,
+                                favoriteItems = favoriteItems,
+                                userName = userName,
+                                selectedFavoriteIndexProvider = selectedFavoriteIndexProvider,
+                                folderIconRefreshKey = launcherVm.folderIconRefreshKey,
+                                homeFocusAreaProvider = homeFocusAreaProvider,
+                                isHomeScreenActive = isHomeScreenActive,
+                                isHomeVisible = isHomeVisible,
+                                isChargingBurstActive = isActivityResumed && isHomeVisible,
+                                isPetPillOpenProvider = isPetPillOpenProvider,
+                                petPillSelectionProvider = petPillSelectionProvider,
+                                showPetStatsProvider = showPetStatsProvider,
+                                mascotReaction = mascotReaction,
+                                chargingCelebrationSeq = chargingCelebrationSeq,
+                                onMascotClick = onHomeMascotClick,
+                                onPetPillOptionClick = onHomePetPillOptionClick,
+                                onDismissPetPill = onHomeDismissPetPill,
+                                onHeaderClick = onHomeHeaderClick,
+                                onHeaderLongClick = onHomeHeaderLongClick,
+                                onAppClick = onHomeAppClick,
+                                onAppLongClick = onHomeAppLongClick,
+                                onFolderClick = onHomeFolderClick,
+                                onFolderLongClick = onHomeFolderLongClick,
+                                onOpenDrawer = onHomeOpenDrawer,
+                                onNavigateToStats = onHomeNavigateToStats,
+                                onNavigateToNotifications = onHomeNavigateToNotifications,
+                                onFavoritePageChange = onHomeFavoritePageChange
+                            )
                         }
 
                         2 -> {
@@ -1237,14 +1233,14 @@ private fun NotificationsPagerSlot(
 }
 
 private val DrawerEnterTransition =
-    slideInVertically(animationSpec = tween(200, easing = FastOutSlowInEasing)) { fullHeight ->
+    slideInVertically(animationSpec = tween(160, easing = FastOutSlowInEasing)) { fullHeight ->
         fullHeight / 5
-    } + fadeIn(animationSpec = tween(160))
+    } + fadeIn(animationSpec = tween(160, easing = FastOutSlowInEasing))
 
 private val DrawerExitTransition =
     slideOutVertically(animationSpec = tween(160, easing = FastOutSlowInEasing)) { fullHeight ->
         fullHeight / 6
-    } + fadeOut(animationSpec = tween(130))
+    } + fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
 
 /**
  * Animated App Drawer host: runs a GPU-layer slide + fade while holding a stationary full-screen

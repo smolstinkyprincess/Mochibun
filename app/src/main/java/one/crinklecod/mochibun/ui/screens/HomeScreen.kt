@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -99,6 +100,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import one.crinklecod.mochibun.data.model.FavoriteFolder
@@ -219,6 +221,7 @@ fun HomeScreen(
     // Home is on screen, even with the pet pill open over it: keeps the mascot glow / bob and the
     // ticker running. isHomeScreenActive is false while the pill (a modal) has the keys.
     isHomeVisible: Boolean = isHomeScreenActive,
+    isChargingBurstActive: Boolean = isHomeVisible,
     isPetPillOpenProvider: () -> Boolean = { false },
     petPillSelectionProvider: () -> Int = { 0 },
     showPetStatsProvider: () -> Boolean = { false },
@@ -320,6 +323,7 @@ fun HomeScreen(
                 mascotSize = homeMascotSize,
                 mascotReaction = mascotReaction,
                 chargingCelebrationSeq = chargingCelebrationSeq,
+                isChargingBurstActive = isChargingBurstActive,
                 sharedStep = homeKeitaiStep,
                 onMascotClick = onMascotClick,
                 onPetPillOptionClick = onPetPillOptionClick,
@@ -951,6 +955,7 @@ fun FavoritesCard(
     mascotSize: HomeMascotSize = HomeMascotSize.SMALL,
     mascotReaction: MascotReaction = MascotReaction(),
     chargingCelebrationSeq: Int = 0,
+    isChargingBurstActive: Boolean = isHomeVisible,
     sharedStep: IntState? = null,
     onMascotClick: () -> Unit = {},
     onPetPillOptionClick: (Int) -> Unit = {},
@@ -1125,6 +1130,7 @@ fun FavoritesCard(
             homeFocusAreaProvider = homeFocusAreaProvider,
             mascotReaction = mascotReaction,
             chargingCelebrationSeq = chargingCelebrationSeq,
+            isChargingBurstActive = isChargingBurstActive,
             onTap = onMascotClick,
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1311,6 +1317,7 @@ private fun HomeMascotCorner(
     homeFocusAreaProvider: () -> Int,
     mascotReaction: MascotReaction,
     chargingCelebrationSeq: Int,
+    isChargingBurstActive: Boolean,
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1342,6 +1349,7 @@ private fun HomeMascotCorner(
 
         ChargingSparkleBurst(
             triggerSeq = chargingCelebrationSeq,
+            isEnabled = isChargingBurstActive,
             modifier = Modifier.matchParentSize()
         )
     }
@@ -1350,22 +1358,51 @@ private fun HomeMascotCorner(
 @Composable
 private fun ChargingSparkleBurst(
     triggerSeq: Int,
+    isEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isLifecycleResumed = true
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY -> isLifecycleResumed = false
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val canRun = isEnabled && isLifecycleResumed
     var handledSeq by remember { mutableIntStateOf(triggerSeq) }
     var isActive by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
 
-    LaunchedEffect(triggerSeq) {
+    LaunchedEffect(triggerSeq, canRun) {
+        if (!canRun) {
+            handledSeq = triggerSeq
+            isActive = false
+            progress.snapTo(0f)
+            return@LaunchedEffect
+        }
         if (triggerSeq > handledSeq) {
             handledSeq = triggerSeq
             isActive = true
-            progress.snapTo(0f)
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
-            )
-            isActive = false
+            try {
+                progress.snapTo(0f)
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
+                )
+            } finally {
+                isActive = false
+            }
         }
     }
 

@@ -579,19 +579,19 @@ fun TaskCard(
     var offsetY by remember { mutableFloatStateOf(0f) }
     var isDismissing by remember { mutableStateOf(false) }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isCardFocused) 1.0f else 0.88f,
         animationSpec = tween(140),
         label = "recentsCardScale"
     )
 
-    val cardAlpha by animateFloatAsState(
+    val cardAlphaState = animateFloatAsState(
         targetValue = if (isDismissing) 0f else if (isCardFocused) 1.0f else 0.82f,
         animationSpec = tween(180),
         label = "recentsCardAlpha"
     )
 
-    val dismissOffsetY by animateFloatAsState(
+    val dismissOffsetYState = animateFloatAsState(
         targetValue = if (isDismissing) -500f else offsetY,
         animationSpec = tween(220),
         finishedListener = {
@@ -621,7 +621,7 @@ fun TaskCard(
     Box(
         modifier = Modifier
             .zIndex(if (isCardFocused) 1f else 0f)
-            .offset { IntOffset(0, dismissOffsetY.roundToInt()) }
+            .offset { IntOffset(0, dismissOffsetYState.value.roundToInt()) }
             .graphicsLayer {
                 val progress = entranceProgressProvider().coerceIn(0f, 1f)
                 val entranceScale = if (cardOffset == 0) {
@@ -631,16 +631,17 @@ fun TaskCard(
                 }
                 val entranceAlpha = 0.2f + 0.8f * progress
                 val fanOutPx = if (cardOffset != 0) {
-                    -cardOffset.sign * (1f - progress) * 28.dp.toPx()
+                    (-cardOffset.sign * (1f - progress) * 28.dp.toPx()).roundToInt().toFloat()
                 } else {
                     0f
                 }
-                scaleX = scale * entranceScale
-                scaleY = scale * entranceScale
-                alpha = (cardAlpha * entranceAlpha).coerceIn(0f, 1f)
+                val s = scaleState.value * entranceScale
+                scaleX = s
+                scaleY = s
+                alpha = (cardAlphaState.value * entranceAlpha).coerceIn(0f, 1f)
                 translationX = fanOutPx
                 clip = false
-                // Avoid allocating a full-size offscreen FBO per unfocused task card on MT6761
+                // Avoid allocating a full-size offscreen FBO per unfocused/neighbor task card on MT6761
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             .draggable(

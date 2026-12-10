@@ -6,10 +6,6 @@
 package one.crinklecod.mochibun.ui.screens
 
 import android.view.KeyEvent
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,7 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -102,7 +97,6 @@ fun AppDrawerCard(
     borderStyle: CardBorderStyle = CardBorderStyle.SOLID,
     onAppClick: (LauncherApp) -> Unit,
     onAppLongClick: (LauncherApp) -> Unit,
-    entranceProgress: () -> Float = { 1f },
     modifier: Modifier = Modifier
 ) {
     val theme = LocalLauncherTheme.current
@@ -125,22 +119,6 @@ fun AppDrawerCard(
         modifier = modifier
             .fillMaxWidth()
             .height(60.dp)
-            .graphicsLayer {
-                clip = false
-                if (index in 0..5) {
-                    val progress = entranceProgress()
-                    if (progress < 1f) {
-                        val delay = index * 0.08f
-                        val raw = ((progress - delay) / (1f - delay)).coerceIn(0f, 1f)
-                        val rowProgress = FastOutSlowInEasing.transform(raw)
-                        translationY = (1f - rowProgress) * 14.dp.toPx()
-                        alpha = 0.25f + 0.75f * rowProgress
-                    } else {
-                        translationY = 0f
-                        alpha = 1f
-                    }
-                }
-            }
             .then(
                 if (isSelected) {
                     Modifier.softGlowFocus(
@@ -381,16 +359,6 @@ fun AppDrawerScreen(
         derivedStateOf { selectedDrawerIndex() in visibleApps.indices }
     }
 
-    // GPU-only staggered entrance cascade for the first screen of cards (rows 0..5)
-    val entranceProgress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        entranceProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 220, easing = LinearEasing)
-        )
-    }
-    val entranceProgressProvider = remember(entranceProgress) { { entranceProgress.value } }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -457,8 +425,7 @@ fun AppDrawerScreen(
                     isSelected = isFocusedItem && !isRailFocused,
                     borderStyle = activeBorderStyle,
                     onAppClick = onAppClick,
-                    onAppLongClick = onAppLongClick,
-                    entranceProgress = entranceProgressProvider
+                    onAppLongClick = onAppLongClick
                 )
             }
         }
