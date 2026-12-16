@@ -239,6 +239,7 @@ class MochibunImeService : InputMethodService() {
         val view = imeComposeView
         if (view != null && view.hasComposition) {
             view.disposeComposition()
+            pillBoundsOnScreen.setEmpty()
         }
     }
 
@@ -249,7 +250,11 @@ class MochibunImeService : InputMethodService() {
                 view.createComposition()
             } else {
                 view.post {
-                    if (view.isAttachedToWindow && !view.hasComposition && isInputViewShown) {
+                    if (view.isAttachedToWindow &&
+                        !view.hasComposition &&
+                        isInputViewShown &&
+                        owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    ) {
                         view.createComposition()
                     }
                 }
@@ -279,6 +284,7 @@ class MochibunImeService : InputMethodService() {
         moveAnimator = null
         PreferencesManager.getPrefs(this).unregisterOnSharedPreferenceChangeListener(themePrefListener)
         ClipboardRingRepository.unregister()
+        InputArbiter.updateInputActive(this, false)
         owner.destroy()
         super.onDestroy()
     }
@@ -466,7 +472,7 @@ class MochibunImeService : InputMethodService() {
         refreshTheme()
         cancelHold()
         handler.removeCallbacks(poundHoldRunnable)
-        kaomojiWheelState = null
+        closeKaomojiWheel()
         handler.removeCallbacks(pillIdleFadeRunnable)
         pillAlpha = 1f
         moveAnimator?.cancel()
@@ -479,8 +485,11 @@ class MochibunImeService : InputMethodService() {
         manualSelection = false
         candidateState.reset()
         predictiveInput.clear()
-        composingShown = false
-        consumedDown.fill(false)
+        if (composingShown) {
+            currentInputConnection?.finishComposingText()
+            composingShown = false
+        }
+        if (!restarting) consumedDown.fill(false)
         holdDelayMs = PreferencesManager.getImeHoldDelayMs(this).toLong()
         holdForDigitEnabled = PreferencesManager.isImeHoldForDigitEnabled(this)
         keyHapticsEnabled = PreferencesManager.isImeHoldVibrationEnabled(this)
@@ -523,7 +532,7 @@ class MochibunImeService : InputMethodService() {
         }
         ensureDictionaryLoadedForPredictiveMode()
         refreshAutoCap()
-        if (hasTextEditor()) InputArbiter.updateInputActive(this, true)
+        InputArbiter.updateInputActive(this, hasTextEditor())
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -536,7 +545,7 @@ class MochibunImeService : InputMethodService() {
         dockedAtTop = false
         pillTranslationY = 0f
         pillAlpha = 1f
-        pillBoundsOnScreen.setEmpty()
+        if (!finishingInput) pillBoundsOnScreen.setEmpty()
         hasCursorAnchor = false
         manualSelection = false
         resolvePendingTap(applyTap = false)
@@ -555,6 +564,7 @@ class MochibunImeService : InputMethodService() {
         resolvePendingTap(applyTap = false)
         commitPending()
         flushLearnedWordsIfDirty()
+        InputArbiter.updateInputActive(this, false)
         super.onFinishInput()
     }
 
