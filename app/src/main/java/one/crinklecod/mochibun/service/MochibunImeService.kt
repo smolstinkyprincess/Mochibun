@@ -136,9 +136,7 @@ class MochibunImeService : InputMethodService() {
     private var autoCapSuppressed by mutableStateOf(false)
     private var isNumericField by mutableStateOf(false)
 
-    // '#' auto-repeated (held): its release types nothing
-    private var poundRepeated = false
-    private var poundWheelTriggered = false
+    private val poundTracker = PoundKeyTracker(POUND_HOLD_MS)
     private var kaomojiWheelState by mutableStateOf<KaomojiWheelState?>(null)
 
     // True while our pending candidate is shown as composing text in the editor
@@ -170,7 +168,11 @@ class MochibunImeService : InputMethodService() {
     private var holdKeyCode = KeyEvent.KEYCODE_UNKNOWN
     private var holdFired = false
     private var holdDelayMs = PreferencesManager.DEFAULT_IME_HOLD_DELAY_MS.toLong()
-    private val poundHoldRunnable = Runnable { openKaomojiWheel() }
+    private val poundHoldRunnable = Runnable {
+        if (poundTracker.onHoldTimeout() == PoundKeyAction.OPEN_WHEEL) {
+            openKaomojiWheel()
+        }
+    }
     private var holdForDigitEnabled = PreferencesManager.DEFAULT_IME_HOLD_FOR_DIGIT_ENABLED
     private var keyHapticsEnabled = PreferencesManager.DEFAULT_IME_HOLD_VIBRATION
     private var autoCommitEnabled = PreferencesManager.DEFAULT_IME_AUTO_COMMIT_ENABLED
@@ -276,7 +278,7 @@ class MochibunImeService : InputMethodService() {
         manualSelection = false
         handler.removeCallbacks(pillIdleFadeRunnable)
         handler.removeCallbacks(idleCommitRunnable)
-        handler.removeCallbacks(poundHoldRunnable)
+        cancelPendingPound()
         handler.removeCallbacks(idleMemoryReleaseRunnable)
         imeComposeView = null
         kaomojiWheelState = null
@@ -471,7 +473,7 @@ class MochibunImeService : InputMethodService() {
         ensureImeComposition()
         refreshTheme()
         cancelHold()
-        handler.removeCallbacks(poundHoldRunnable)
+        cancelPendingPound()
         closeKaomojiWheel()
         handler.removeCallbacks(pillIdleFadeRunnable)
         pillAlpha = 1f
@@ -536,7 +538,7 @@ class MochibunImeService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        handler.removeCallbacks(poundHoldRunnable)
+        cancelPendingPound()
         closeKaomojiWheel()
         currentInputConnection?.requestCursorUpdates(0)
         handler.removeCallbacks(pillIdleFadeRunnable)
@@ -560,6 +562,7 @@ class MochibunImeService : InputMethodService() {
 
     override fun onFinishInput() {
         // Covers editors that never showed the input view (e.g. focus moved while hidden)
+        cancelPendingPound()
         manualSelection = false
         resolvePendingTap(applyTap = false)
         commitPending()
@@ -643,9 +646,8 @@ class MochibunImeService : InputMethodService() {
         kaomojiWheelState?.let { wheelState ->
             consumedDown[keyCode] = true
             if (keyCode == KeyEvent.KEYCODE_POUND) {
-                if (event.repeatCount > 0) poundRepeated = true
-                // A '#' tap that closes the wheel must not also type its space on release
-                else poundWheelTriggered = true
+                // A '#' tap that closes the wheel (or repeat while open) must not type space on UP
+                cancelPendingPound()
             }
             if (event.repeatCount == 0) handleKaomojiWheelKey(wheelState, keyCode)
             return true
@@ -656,8 +658,13 @@ class MochibunImeService : InputMethodService() {
             return true
         }
         handler.removeCallbacks(idleCommitRunnable)
-        // Rolling onto another key before releasing the first counts the first as a tap
+        // Rolling onto another key before releasing the first counts the first as a tap:
+        // 1. Flush any pending T9 digit / '*' first (so digit -> '#' includes the final digit).
+        // 2. Flush any pending '#' next (so '#' -> digit commits word + space before the new word).
         resolvePendingTap()
+        if (keyCode != KeyEvent.KEYCODE_POUND) {
+            flushPendingPoundOnRollover()
+        }
         val consumed = hasTextEditor() && batchEdit { handleNewPress(keyCode) }
         if (consumed && keyHapticsEnabled) {
             if (isConfirmOrDeleteKey(keyCode)) {
@@ -678,17 +685,10 @@ class MochibunImeService : InputMethodService() {
             if (keyCode == holdKeyCode) resolvePendingTap()
             if (keyCode == KeyEvent.KEYCODE_POUND) {
                 handler.removeCallbacks(poundHoldRunnable)
-                if (!poundWheelTriggered && !poundRepeated) {
-                    batchEdit {
-                        manualSelection = false
-                        commitPending()
-                        maybeLearnWordBeforeCursor()
-                        commit(" ")
-                        syncComposing()
-                    }
+                val action = poundTracker.onKeyUp(isCanceled = event.isCanceled)
+                if (action == PoundKeyAction.COMMIT_SPACE && hasTextEditor()) {
+                    commitPoundSpace()
                 }
-                poundWheelTriggered = false
-                poundRepeated = false
             }
             return true
         }
@@ -701,10 +701,9 @@ class MochibunImeService : InputMethodService() {
         val active = candidateState.isActive
         when (keyCode) {
             KeyEvent.KEYCODE_POUND -> {
-                // Space, typed on release; a hold belongs to the Kaomoji Wheel
+                // Space, typed on release (or rollover); a hold belongs to the Kaomoji Wheel
                 if (isNumericField) return false
-                poundRepeated = false
-                poundWheelTriggered = false
+                poundTracker.onPress()
                 handler.removeCallbacks(poundHoldRunnable)
                 handler.postDelayed(poundHoldRunnable, POUND_HOLD_MS)
                 return true
@@ -824,7 +823,16 @@ class MochibunImeService : InputMethodService() {
             return
         }
         when (keyCode) {
-            KeyEvent.KEYCODE_POUND -> poundRepeated = true
+            KeyEvent.KEYCODE_POUND -> {
+                val action = poundTracker.onRepeat(
+                    isLongPress = event.isLongPress,
+                    elapsedMs = event.eventTime - event.downTime
+                )
+                if (action == PoundKeyAction.OPEN_WHEEL) {
+                    handler.removeCallbacks(poundHoldRunnable)
+                    openKaomojiWheel()
+                }
+            }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 candidateState.navigateLeft()
                 syncComposing()
@@ -877,7 +885,7 @@ class MochibunImeService : InputMethodService() {
 
     private fun openKaomojiWheel() {
         if (kaomojiWheelState != null) return
-        poundWheelTriggered = true
+        cancelPendingPound()
         batchEdit {
             commitPending()
             syncComposing()
@@ -886,6 +894,30 @@ class MochibunImeService : InputMethodService() {
         refreshTouchableInsets()
         if (keyHapticsEnabled) HapticManager.vibrateKeyLongPress(this)
         SoundEffectManager.play(this, SoundEffect.SELECT)
+    }
+
+    private fun flushPendingPoundOnRollover() {
+        if (!poundTracker.isPending) return
+        handler.removeCallbacks(poundHoldRunnable)
+        val action = poundTracker.onRolloverToOtherKey()
+        if (action == PoundKeyAction.COMMIT_SPACE && hasTextEditor()) {
+            commitPoundSpace()
+        }
+    }
+
+    private fun commitPoundSpace() {
+        batchEdit {
+            manualSelection = false
+            commitPending()
+            maybeLearnWordBeforeCursor()
+            commit(" ")
+            syncComposing()
+        }
+    }
+
+    private fun cancelPendingPound() {
+        handler.removeCallbacks(poundHoldRunnable)
+        poundTracker.reset()
     }
 
     private fun handleKaomojiWheelKey(state: KaomojiWheelState, keyCode: Int) {
