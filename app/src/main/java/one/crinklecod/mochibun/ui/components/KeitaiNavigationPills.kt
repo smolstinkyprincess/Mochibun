@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -53,6 +54,7 @@ private fun KeitaiNavPill(
         bobOffset(bobPx)
     }
     val textColor = if (isFocused) ActiveTheme.accentDeep else ActiveTheme.textPrimary
+    val pillRadius = 18.dp
     val shape = CircleShape
 
     @Composable
@@ -71,17 +73,24 @@ private fun KeitaiNavPill(
             .graphicsLayer { clip = false }
             .softGlowFocus(
                 isSelected = isFocused,
-                cornerRadius = 20.dp,
+                cornerRadius = pillRadius,
                 glowColor = ActiveTheme.selectionGlow,
-                borderColor = ActiveTheme.primary,
-                containerTint = ActiveTheme.surfaceTint
+                borderColor = ActiveTheme.accentDeep,
+                containerTint = Color.Transparent,
+                showOuterGlow = false
             )
             .clip(shape)
             .background(if (isFocused) ActiveTheme.current.focusedContainerColor else ActiveTheme.unfocusedCardBg)
-            .border(
-                width = if (isFocused) 1.5.dp else 1.2.dp,
-                color = if (isFocused) ActiveTheme.primary else ActiveTheme.cardBorder,
-                shape = shape
+            .then(
+                if (!isFocused) {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = ActiveTheme.cardBorder,
+                        shape = shape
+                    )
+                } else {
+                    Modifier
+                }
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp),

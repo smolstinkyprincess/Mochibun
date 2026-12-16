@@ -29,7 +29,9 @@ import one.crinklecod.mochibun.data.repository.LocalCardBorderState
 import one.crinklecod.mochibun.data.repository.TypographyManager
 import one.crinklecod.mochibun.data.repository.rememberLiveCardBorderState
 import one.crinklecod.mochibun.ui.components.LocalCloudDriftPx
+import one.crinklecod.mochibun.ui.components.LocalWigglyCloudFrame
 import one.crinklecod.mochibun.ui.components.rememberLiveCloudDriftPx
+import one.crinklecod.mochibun.ui.components.rememberLiveWigglyCloudFrame
 
 /**
  * In-app [MotionDurationScale] fixed at `1f` so Mochibun's internal animations play smoothly
@@ -97,6 +99,8 @@ fun MochibunTheme(
 
     val cardBorderState = rememberLiveCardBorderState()
     val cloudDriftPx = rememberLiveCloudDriftPx()
+    val wigglyCloudsEnabled by PreferencesManager.isWigglyCloudsEnabled.collectAsState()
+    val wigglyCloudFrame = rememberLiveWigglyCloudFrame(wigglyCloudsEnabled)
 
     val view = LocalView.current
 
@@ -114,6 +118,7 @@ fun MochibunTheme(
         LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = resolvedFontFamily),
         LocalCardBorderState provides cardBorderState,
         LocalCloudDriftPx provides cloudDriftPx,
+        LocalWigglyCloudFrame provides wigglyCloudFrame,
         LocalMochibunMotionDurationScale provides MochibunMotionDurationScale
     ) {
         MaterialTheme(

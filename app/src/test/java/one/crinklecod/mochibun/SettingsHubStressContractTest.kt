@@ -453,13 +453,21 @@ class SettingsHubStressContractTest {
         assertEquals(3, BACKUP_RESTORE_ROW_IDS.size)
         assertEquals(2, AppearanceRowId.THEME_PACKS.ordinal) // 3rd row (jump key 3)
         assertEquals(
-            7,
+            8,
             appearanceTypographyBordersRowIds(
                 hasBundleFont = true,
                 showRootOptions = true,
                 isSystemFontInstalled = true,
                 hasCustomBorder = true
             ).size
+        )
+        assertTrue(
+            appearanceTypographyBordersRowIds(
+                hasBundleFont = false,
+                showRootOptions = false,
+                isSystemFontInstalled = false,
+                hasCustomBorder = false
+            ).contains(one.crinklecod.mochibun.ui.screens.settings.AppearanceTypographyBordersRowId.WIGGLY_CLOUDS.id)
         )
         assertEquals(5, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = true).size)
         assertEquals(4, appearanceGreetingTickerRowIds(isSubDisplayTickerEnabled = false).size)

@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.LocalTextStyle
@@ -121,7 +122,7 @@ import kotlin.math.sin
 
 // dynamic pastel theme colors provided via LocalLauncherTheme and MochibunThemePalette
 private val FavoriteSquircleShape = RoundedCornerShape(16.dp)
-private val DrawerHandleShape = RoundedCornerShape(16.dp)
+private val DrawerHandleShape = CircleShape
 private val FavoritesCardCorner = 22.dp
 private val FavoriteSlotScaleSpec = tween<Float>(120)
 private val FavoriteSlotOuterPaddingModifier = Modifier.padding(horizontal = 2.dp)
@@ -1722,17 +1723,35 @@ fun BottomDrawerHandle(
 
     Row(
         modifier = modifier
+            .graphicsLayer { clip = false }
             .then(
                 if (isFocused) {
-                    Modifier
-                        .softGlowFocus(isSelected = true, cornerRadius = 16.dp)
-                        .background(theme.focusedContainerColor, DrawerHandleShape)
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                    Modifier.softGlowFocus(
+                        isSelected = true,
+                        cornerRadius = 18.dp,
+                        glowColor = theme.selectionGlowColor,
+                        borderColor = theme.accentDeep,
+                        containerTint = Color.Transparent,
+                        showOuterGlow = false
+                    )
                 } else {
-                    Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                    Modifier
                 }
             )
-            .clickable { onClick() },
+            .clip(DrawerHandleShape)
+            .background(
+                if (isFocused) theme.focusedContainerColor else theme.unfocusedCardBgColor,
+                DrawerHandleShape
+            )
+            .then(
+                if (!isFocused) {
+                    Modifier.border(1.dp, theme.cardBorder, DrawerHandleShape)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AnimatedMenuIndicator(isAnimating = isAnimating, color = theme.appActionColor, sharedStep = sharedStep)

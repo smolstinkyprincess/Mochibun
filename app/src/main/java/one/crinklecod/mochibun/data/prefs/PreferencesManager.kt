@@ -171,6 +171,9 @@ object PreferencesManager {
     const val KEY_WALLPAPER_OVERLAY_ENABLED = "pref_wallpaper_overlay_enabled"
     const val DEFAULT_WALLPAPER_OVERLAY_ENABLED = true
 
+    const val KEY_WIGGLY_CLOUDS_ENABLED = "pref_wiggly_clouds_enabled"
+    const val DEFAULT_WIGGLY_CLOUDS_ENABLED = true
+
 
     const val KEY_SYSTEM_MONITOR_ENABLED = "pref_system_monitor_enabled"
     const val DEFAULT_SYSTEM_MONITOR_ENABLED = true
@@ -387,6 +390,9 @@ object PreferencesManager {
     val isWallpaperOverlayEnabled: StateFlow<Boolean>
         get() = AppearancePrefs.isWallpaperOverlayEnabled
 
+    val isWigglyCloudsEnabled: StateFlow<Boolean>
+        get() = AppearancePrefs.isWigglyCloudsEnabled
+
     val isSystemMonitorEnabled: StateFlow<Boolean>
         get() = AppearancePrefs.isSystemMonitorEnabled
 
@@ -589,6 +595,12 @@ object PreferencesManager {
 
     fun setWallpaperOverlayEnabled(context: Context, enabled: Boolean) =
         AppearancePrefs.setWallpaperOverlayEnabled(context, enabled)
+
+    fun isWigglyCloudsEnabled(context: Context): Boolean =
+        AppearancePrefs.isWigglyCloudsEnabled(context)
+
+    fun setWigglyCloudsEnabled(context: Context, enabled: Boolean) =
+        AppearancePrefs.setWigglyCloudsEnabled(context, enabled)
 
     fun isSystemMonitorEnabled(context: Context): Boolean =
         AppearancePrefs.isSystemMonitorEnabled(context)

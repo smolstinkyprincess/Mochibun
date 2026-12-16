@@ -22,6 +22,7 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_THEME_BORDE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_THEME_FONT_FAMILY
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_THEME_PRESET
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_WALLPAPER_OVERLAY_ENABLED
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_WIGGLY_CLOUDS_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.DEFAULT_J2ME_AUTO_SYNC_ON_LAUNCH
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_APP_DRAWER_SORT_MODE
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_CORNER_DECO_STAMP
@@ -47,6 +48,7 @@ import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_THEME_FONT_FAMI
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_THEME_PRESET
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_WALLPAPER_OVERLAY_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_WALLPAPER_URI
+import one.crinklecod.mochibun.data.prefs.PreferencesManager.KEY_WIGGLY_CLOUDS_ENABLED
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.getPrefs
 import one.crinklecod.mochibun.data.prefs.PreferencesManager.initialized
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,6 +65,9 @@ import kotlinx.coroutines.flow.asStateFlow
 internal object AppearancePrefs {
     private val _isWallpaperOverlayEnabled = MutableStateFlow(DEFAULT_WALLPAPER_OVERLAY_ENABLED)
     val isWallpaperOverlayEnabled: StateFlow<Boolean> = _isWallpaperOverlayEnabled.asStateFlow()
+
+    private val _isWigglyCloudsEnabled = MutableStateFlow(DEFAULT_WIGGLY_CLOUDS_ENABLED)
+    val isWigglyCloudsEnabled: StateFlow<Boolean> = _isWigglyCloudsEnabled.asStateFlow()
 
     private val _isSystemMonitorEnabled = MutableStateFlow(DEFAULT_SYSTEM_MONITOR_ENABLED)
     val isSystemMonitorEnabled: StateFlow<Boolean> = _isSystemMonitorEnabled.asStateFlow()
@@ -137,6 +142,10 @@ internal object AppearancePrefs {
         _isWallpaperOverlayEnabled.value = prefs.getBoolean(
             KEY_WALLPAPER_OVERLAY_ENABLED,
             DEFAULT_WALLPAPER_OVERLAY_ENABLED
+        )
+        _isWigglyCloudsEnabled.value = prefs.getBoolean(
+            KEY_WIGGLY_CLOUDS_ENABLED,
+            DEFAULT_WIGGLY_CLOUDS_ENABLED
         )
         _isSystemMonitorEnabled.value = prefs.getBoolean(
             KEY_SYSTEM_MONITOR_ENABLED,
@@ -223,6 +232,20 @@ internal object AppearancePrefs {
             .putBoolean(KEY_WALLPAPER_OVERLAY_ENABLED, enabled)
             .apply()
         _isWallpaperOverlayEnabled.value = enabled
+    }
+
+    fun isWigglyCloudsEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(
+            KEY_WIGGLY_CLOUDS_ENABLED,
+            DEFAULT_WIGGLY_CLOUDS_ENABLED
+        )
+    }
+
+    fun setWigglyCloudsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit()
+            .putBoolean(KEY_WIGGLY_CLOUDS_ENABLED, enabled)
+            .apply()
+        _isWigglyCloudsEnabled.value = enabled
     }
 
     fun isSystemMonitorEnabled(context: Context): Boolean {

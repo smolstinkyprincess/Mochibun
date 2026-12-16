@@ -105,6 +105,7 @@ object BackupRestoreManager {
         themeObj.put("preset", PreferencesManager.getThemePreset(context))
         themeObj.put("custom_user_name", PreferencesManager.getCustomUserName(context))
         themeObj.put("wallpaper_overlay_enabled", PreferencesManager.isWallpaperOverlayEnabled(context))
+        themeObj.put("wiggly_clouds_enabled", PreferencesManager.isWigglyCloudsEnabled(context))
         themeObj.put("home_mascot_size", PreferencesManager.getHomeMascotSize(context).id)
         themeObj.put("corner_deco_stamp", PreferencesManager.getCornerDecoStamp(context).id)
         themeObj.put("home_clock_style", PreferencesManager.getHomeClockStyle(context).id)
@@ -853,6 +854,15 @@ object BackupRestoreManager {
                 PreferencesManager.setWallpaperOverlayEnabled(
                     context,
                     themeObj.optBoolean("wallpaper_overlay_enabled", true)
+                )
+            }
+            if (themeObj?.has("wiggly_clouds_enabled") == true) {
+                PreferencesManager.setWigglyCloudsEnabled(
+                    context,
+                    themeObj.optBoolean(
+                        "wiggly_clouds_enabled",
+                        PreferencesManager.DEFAULT_WIGGLY_CLOUDS_ENABLED
+                    )
                 )
             }
             if (themeObj?.has("home_mascot_size") == true) {

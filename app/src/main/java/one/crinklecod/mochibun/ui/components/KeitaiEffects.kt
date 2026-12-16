@@ -1,5 +1,11 @@
 package one.crinklecod.mochibun.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PathMeasure
+import android.graphics.RectF
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
@@ -8,19 +14,28 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -29,6 +44,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
+import one.crinklecod.mochibun.ui.theme.accentDeep
+import kotlin.math.ceil
+import kotlin.random.Random
 
 /**
  * 4-frame stepped keitai mascot bob (0px -> 1px -> 2px -> 1px), driven by a shared stepped clock
@@ -187,4 +206,137 @@ fun rememberSteppedTickerText(
             padded.substring(offset) + padded.substring(0, end - padded.length)
         }
     }
+}
+
+internal const val WIGGLY_SELECTION_FRAMES = 3
+internal const val WIGGLY_SELECTION_STEP_MS = 100L
+
+internal fun shouldRunWigglyTicker(enabled: Boolean, isOneGbClassDevice: Boolean): Boolean =
+    enabled && !isOneGbClassDevice
+
+internal fun nextWigglyFrame(currentFrame: Int, frameCount: Int = WIGGLY_SELECTION_FRAMES): Int {
+    val safeCount = frameCount.coerceAtLeast(1)
+    return Math.floorMod(currentFrame + 1, safeCount)
+}
+
+internal fun wigglyFrameSeed(baseSeed: Int, frameIndex: Int): Int = baseSeed * 31 + frameIndex
+
+internal fun wobblePath(source: Path, random: Random, step: Float, jitter: Float): Path {
+    val out = Path()
+    val measure = PathMeasure(source, false)
+    val pos = FloatArray(2)
+    val safeStep = step.coerceAtLeast(1f)
+    fun nudge() = (random.nextFloat() * 2f - 1f) * jitter
+    do {
+        var distance = 0f
+        var first = true
+        while (distance < measure.length) {
+            measure.getPosTan(distance, pos, null)
+            val x = pos[0] + nudge()
+            val y = pos[1] + nudge()
+            if (first) out.moveTo(x, y) else out.lineTo(x, y)
+            first = false
+            distance += safeStep
+        }
+        if (measure.isClosed() && !first) {
+            out.close()
+        } else if (!first) {
+            measure.getPosTan(measure.length, pos, null)
+            out.lineTo(pos[0] + nudge(), pos[1] + nudge())
+        }
+    } while (measure.nextContour())
+    return out
+}
+
+/**
+ * 3-frame WigglyPaint-style active D-pad focus outline.
+ * - Pre-bakes 3 anti-alias-off ALPHA_8 bitmaps once per component size.
+ * - Swaps frames at 10 Hz (100 ms) ONLY while `isSelected == true`, lifecycle is STARTED,
+ *   and the device is not ~1 GB RAM class (locks to static frame 0 on ~1 GB devices).
+ * - Keeps `ColorFilter.tint(color)` outside `drawWithCache` so theme/color updates never rebuild bitmaps.
+ */
+fun Modifier.wigglySelectionOutline(
+    isSelected: Boolean,
+    color: Color? = null,
+    cornerRadius: Dp = 22.dp,
+    strokeDp: Dp = 2.5.dp,
+    insetDp: Dp = 1.5.dp,
+    seed: Int = 0,
+): Modifier = if (!isSelected) this else composed {
+    val context = LocalContext.current
+    val isOneGbClassDevice = remember(context) { MascotSpriteStore.isStaticFramesOnly(context) }
+    val frameState = remember { mutableIntStateOf(0) }
+    val effectiveColor = color ?: LocalLauncherTheme.current.accentDeep
+    val tint = remember(effectiveColor) { ColorFilter.tint(effectiveColor) }
+    val tintState = rememberUpdatedState(tint)
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(isOneGbClassDevice, lifecycleOwner) {
+        if (!shouldRunWigglyTicker(enabled = true, isOneGbClassDevice = isOneGbClassDevice)) {
+            frameState.intValue = 0
+            return@LaunchedEffect
+        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(WIGGLY_SELECTION_STEP_MS)
+                withFrameNanos { }
+                frameState.intValue = nextWigglyFrame(frameState.intValue, WIGGLY_SELECTION_FRAMES)
+            }
+        }
+    }
+
+    this
+        .graphicsLayer { clip = false }
+        .drawWithCache {
+            if (size.width <= 0f || size.height <= 0f) {
+                return@drawWithCache onDrawWithContent { drawContent() }
+            }
+
+            val strokePx = strokeDp.toPx()
+            val insetPx = insetDp.toPx() + strokePx * 0.5f
+            val radiusPx = (cornerRadius.toPx() - insetPx).coerceAtLeast(0f)
+
+            val paint = Paint().apply {
+                isAntiAlias = false
+                style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+
+            val basePath = Path().apply {
+                addRoundRect(
+                    RectF(
+                        insetPx,
+                        insetPx,
+                        (size.width - insetPx).coerceAtLeast(insetPx + 1f),
+                        (size.height - insetPx).coerceAtLeast(insetPx + 1f),
+                    ),
+                    radiusPx,
+                    radiusPx,
+                    Path.Direction.CW,
+                )
+            }
+
+            val frames = List(WIGGLY_SELECTION_FRAMES) { i ->
+                val bmp = Bitmap.createBitmap(
+                    ceil(size.width).toInt().coerceAtLeast(1),
+                    ceil(size.height).toInt().coerceAtLeast(1),
+                    Bitmap.Config.ALPHA_8,
+                )
+                val wobbled = wobblePath(
+                    source = basePath,
+                    random = Random(wigglyFrameSeed(seed, i)),
+                    step = 6f,
+                    jitter = 1.2f,
+                )
+                Canvas(bmp).drawPath(wobbled, paint)
+                bmp.asImageBitmap()
+            }
+
+            onDrawWithContent {
+                drawContent()
+                drawImage(frames[frameState.intValue], colorFilter = tintState.value)
+            }
+        }
 }

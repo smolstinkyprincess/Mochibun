@@ -48,9 +48,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.IntState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -61,12 +64,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -80,15 +86,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
-import one.crinklecod.mochibun.ui.theme.cardBorderColor
 import one.crinklecod.mochibun.ui.theme.palette
 import one.crinklecod.mochibun.ui.theme.selectionGlowColor
 import one.crinklecod.mochibun.ui.theme.surfaceTint
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /**
  * Types of delicate kawaii accent motifs for Mochibun UI card boundaries.
@@ -1146,9 +1153,10 @@ private val GLOW_ALPHAS = floatArrayOf(0.16f, 0.35f, 0.60f, 0.78f)
  * 1. A selection-effects node that runs the focus-gain tick haptic, the optional 1.0 → 1.06 → 1.0
  *    spring pop (applied on a `clip = false` graphics layer around the content), and the optional
  *    bring-into-view request from its own coroutine scope.
- * 2. A draw node placed *inside* that layer that paints the unclipped glow passes, tint, outline,
- *    and halo sparkles, so the halo scales with the pop exactly as before.
+ * 2. A draw node placed *inside* that layer that paints the unclipped glow passes, pastel tint,
+ *    and halo sparkles, paired with [wigglySelectionOutline] for the 3-frame animated pixel border.
  *
+ * Unfocused items (`!isSelected`) short-circuit immediately with zero nodes, timers, or bitmaps.
  * `isSelected` remains the caller-owned selection flag (not a focus listener), preserving each
  * screen's explicit D-pad focus contract.
  */
@@ -1162,17 +1170,27 @@ fun Modifier.softGlowFocus(
     // would otherwise reach the Home HorizontalPager and flip it to another page.
     bringIntoView: Boolean = true,
     // Set false in rapid-scroll lists (App Drawer) to avoid multi-frame scale layer invalidation.
-    animateScale: Boolean = true
+    animateScale: Boolean = true,
+    seed: Int = 0,
+    // Set false on dense dialog rows to omit smooth outer glow rings while keeping wiggly outline + sparkles.
+    showOuterGlow: Boolean = true
 ): Modifier {
+    if (!isSelected) return this
     // Separate element types so the non-scaling variant adds no layout coordinator or layer.
     val effects: Modifier = if (animateScale) {
-        SoftGlowScaleEffectsElement(isSelected, bringIntoView)
+        SoftGlowScaleEffectsElement(isSelected = true, bringIntoView = bringIntoView)
     } else {
-        SoftGlowEffectsElement(isSelected, bringIntoView)
+        SoftGlowEffectsElement(isSelected = true, bringIntoView = bringIntoView)
     }
     return this
         .then(effects)
-        .then(SoftGlowDrawElement(isSelected, cornerRadius, glowColor, borderColor, containerTint))
+        .then(SoftGlowDrawElement(isSelected = true, cornerRadius, glowColor, containerTint, showOuterGlow))
+        .wigglySelectionOutline(
+            isSelected = true,
+            color = borderColor,
+            cornerRadius = cornerRadius,
+            seed = seed
+        )
 }
 
 private data class SoftGlowEffectsElement(
@@ -1314,18 +1332,18 @@ private data class SoftGlowDrawElement(
     val isSelected: Boolean,
     val cornerRadius: Dp,
     val glowColor: Color?,
-    val borderColor: Color?,
-    val containerTint: Color?
+    val containerTint: Color?,
+    val showOuterGlow: Boolean = true
 ) : ModifierNodeElement<SoftGlowDrawNode>() {
-    override fun create() = SoftGlowDrawNode(isSelected, cornerRadius, glowColor, borderColor, containerTint)
+    override fun create() = SoftGlowDrawNode(isSelected, cornerRadius, glowColor, containerTint, showOuterGlow)
 
     // Draw nodes auto-invalidate on update.
     override fun update(node: SoftGlowDrawNode) {
         node.isSelected = isSelected
         node.cornerRadius = cornerRadius
         node.glowColor = glowColor
-        node.borderColor = borderColor
         node.containerTint = containerTint
+        node.showOuterGlow = showOuterGlow
     }
 }
 
@@ -1333,14 +1351,13 @@ private class SoftGlowDrawNode(
     var isSelected: Boolean,
     var cornerRadius: Dp,
     var glowColor: Color?,
-    var borderColor: Color?,
-    var containerTint: Color?
+    var containerTint: Color?,
+    var showOuterGlow: Boolean
 ) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
 
     // Built once per density instead of on every focused frame.
     private var strokeDensity = 0f
     private var glowStroke = Stroke(width = 2.0f)
-    private var borderStroke = Stroke(width = 1.8f)
 
     override fun ContentDrawScope.draw() {
         if (!isSelected) {
@@ -1352,28 +1369,28 @@ private class SoftGlowDrawNode(
         if (d != strokeDensity) {
             strokeDensity = d
             glowStroke = Stroke(width = 2.0f * d)
-            borderStroke = Stroke(width = 1.8f * d)
         }
 
         // Read in draw (snapshot-observed) so a live theme switch repaints the halo.
         val theme = currentValueOf(LocalLauncherTheme)
         val effectiveGlow = glowColor ?: theme.selectionGlowColor
-        val effectiveBorder = borderColor ?: theme.cardBorderColor
         val effectiveTint = containerTint ?: theme.surfaceTint
 
         val cornerPx = cornerRadius.toPx()
 
         // 1. Concentric halo passes extending 0.6dp to 3.5dp beyond the component boundary
-        for (i in 0 until 4) {
-            val expansion = GLOW_EXPANSIONS_DP[i] * d
-            val alpha = GLOW_ALPHAS[i]
-            drawRoundRect(
-                color = effectiveGlow.copy(alpha = alpha),
-                topLeft = Offset(-expansion, -expansion),
-                size = Size(size.width + expansion * 2f, size.height + expansion * 2f),
-                cornerRadius = CornerRadius(cornerPx + expansion, cornerPx + expansion),
-                style = glowStroke
-            )
+        if (showOuterGlow) {
+            for (i in 0 until 4) {
+                val expansion = GLOW_EXPANSIONS_DP[i] * d
+                val alpha = GLOW_ALPHAS[i]
+                drawRoundRect(
+                    color = effectiveGlow.copy(alpha = alpha),
+                    topLeft = Offset(-expansion, -expansion),
+                    size = Size(size.width + expansion * 2f, size.height + expansion * 2f),
+                    cornerRadius = CornerRadius(cornerPx + expansion, cornerPx + expansion),
+                    style = glowStroke
+                )
+            }
         }
 
         // 2. Subtle frosted pastel fill over the focused surface
@@ -1386,19 +1403,10 @@ private class SoftGlowDrawNode(
             )
         }
 
-        // 3. Draw card container content
+        // 3. Draw card container content (and wigglySelectionOutline over it)
         drawContent()
 
-        // 4. Crisp theme outline stroke defining inner boundary
-        drawRoundRect(
-            color = effectiveBorder,
-            topLeft = Offset.Zero,
-            size = size,
-            cornerRadius = CornerRadius(cornerPx, cornerPx),
-            style = borderStroke
-        )
-
-        // 5. Delicate outer glow halo focus accents (1–2 tiny sparkles)
+        // 4. Delicate outer glow halo focus accents (1–2 tiny sparkles)
         val focusSparkleTopRight = Offset(size.width + 1.5f * d, -2f * d)
         drawFourPointSparkle(
             center = focusSparkleTopRight,
@@ -1461,6 +1469,9 @@ fun MochibunSectionHeader(
  * Scalloped pastel lavender cloud trim hanging from the top screen boundary.
  * Rendered using vector Bézier Canvas paths rather than bitmap assets to eliminate
  * texture memory overhead on low-RAM (~1.8 GB available) hardware.
+ * When [PreferencesManager.isWigglyCloudsEnabled] is enabled, both back and front curved
+ * silhouettes swap across 3 pre-baked `ALPHA_8` frames at 4 Hz (`250 ms`), locked to
+ * [currentCloudDriftPx].
  */
 @Composable
 fun TopLavenderClouds(
@@ -1469,6 +1480,13 @@ fun TopLavenderClouds(
     val theme = LocalLauncherTheme.current
     val palette = theme.palette
     val drift = currentCloudDriftPx()
+    val wigglyCloudsEnabled by PreferencesManager.isWigglyCloudsEnabled.collectAsState()
+    val wigglyFrame = currentWigglyCloudFrame(wigglyCloudsEnabled)
+    val paletteState = rememberUpdatedState(palette)
+    val backTint = remember(palette.outline) { ColorFilter.tint(palette.outline) }
+    val backTintState = rememberUpdatedState(backTint)
+    val frontTint = remember(palette.primary) { ColorFilter.tint(palette.primary) }
+    val frontTintState = rememberUpdatedState(frontTint)
 
     Box(
         modifier = modifier
@@ -1482,6 +1500,7 @@ fun TopLavenderClouds(
                 .graphicsLayer { translationX = -drift.value.toFloat() }
                 .drawWithCache {
                     val w = size.width
+                    val h = size.height
                     val d = density
                     // Path overhangs both screen edges so the drift never uncovers a gap
                     val pad = cloudDriftOverhang(d)
@@ -1498,9 +1517,42 @@ fun TopLavenderClouds(
                         lineTo(w + pad, 0f)
                         close()
                     }
+                    val wigglyStrokePx = 2.dp.toPx()
+                    val vPad = wigglyCloudVerticalPad(wigglyStrokePx)
+                    val wigglyFrames = if (wigglyCloudsEnabled && w > 0f && h > 0f) {
+                        val rimPath = android.graphics.Path().apply {
+                            moveTo(-pad, 28f * d)
+                            lineTo(0f, 28f * d)
+                            cubicTo(w * 0.05f, 54f * d, w * 0.14f, 56f * d, w * 0.20f, 38f * d)
+                            cubicTo(w * 0.27f, 62f * d, w * 0.40f, 64f * d, w * 0.47f, 40f * d)
+                            cubicTo(w * 0.54f, 60f * d, w * 0.67f, 62f * d, w * 0.74f, 42f * d)
+                            cubicTo(w * 0.81f, 58f * d, w * 0.93f, 57f * d, w, 32f * d)
+                            lineTo(w + pad, 32f * d)
+                        }
+                        bakeWigglyCloudFrames(
+                            rimPath = rimPath,
+                            widthPx = w,
+                            heightPx = h,
+                            padPx = pad,
+                            verticalPadPx = vPad,
+                            strokeWidthPx = wigglyStrokePx,
+                            seed = WIGGLY_CLOUD_TOP_BACK_SEED
+                        )
+                    } else {
+                        null
+                    }
                     onDrawBehind {
-                        drawPath(backPath, palette.cloudMid)
-                        drawPath(backPath, palette.outline, style = outlineStroke)
+                        val activePalette = paletteState.value
+                        drawPath(backPath, activePalette.cloudMid)
+                        if (wigglyFrames != null) {
+                            drawImage(
+                                image = wigglyFrames[wigglyFrame.intValue],
+                                topLeft = Offset(-pad, -vPad),
+                                colorFilter = backTintState.value
+                            )
+                        } else {
+                            drawPath(backPath, activePalette.outline, style = outlineStroke)
+                        }
                     }
                 }
         )
@@ -1512,6 +1564,7 @@ fun TopLavenderClouds(
                 .graphicsLayer { translationX = drift.value.toFloat() }
                 .drawWithCache {
                     val w = size.width
+                    val h = size.height
                     val d = density
                     val pad = cloudDriftOverhang(d)
                     val outlineStroke = Stroke(width = 1.5f * d)
@@ -1528,9 +1581,43 @@ fun TopLavenderClouds(
                         lineTo(w + pad, 0f)
                         close()
                     }
+                    val wigglyStrokePx = 2.dp.toPx()
+                    val vPad = wigglyCloudVerticalPad(wigglyStrokePx)
+                    val wigglyFrames = if (wigglyCloudsEnabled && w > 0f && h > 0f) {
+                        val rimPath = android.graphics.Path().apply {
+                            moveTo(-pad, 18f * d)
+                            lineTo(0f, 18f * d)
+                            cubicTo(w * 0.04f, 42f * d, w * 0.12f, 44f * d, w * 0.17f, 26f * d)
+                            cubicTo(w * 0.24f, 48f * d, w * 0.35f, 49f * d, w * 0.42f, 28f * d)
+                            cubicTo(w * 0.48f, 46f * d, w * 0.59f, 48f * d, w * 0.65f, 30f * d)
+                            cubicTo(w * 0.72f, 49f * d, w * 0.85f, 48f * d, w * 0.91f, 28f * d)
+                            cubicTo(w * 0.96f, 38f * d, w * 0.99f, 36f * d, w, 20f * d)
+                            lineTo(w + pad, 20f * d)
+                        }
+                        bakeWigglyCloudFrames(
+                            rimPath = rimPath,
+                            widthPx = w,
+                            heightPx = h,
+                            padPx = pad,
+                            verticalPadPx = vPad,
+                            strokeWidthPx = wigglyStrokePx,
+                            seed = WIGGLY_CLOUD_TOP_FRONT_SEED
+                        )
+                    } else {
+                        null
+                    }
                     onDrawBehind {
-                        drawPath(frontPath, palette.cloudFront)
-                        drawPath(frontPath, palette.primary, style = outlineStroke)
+                        val activePalette = paletteState.value
+                        drawPath(frontPath, activePalette.cloudFront)
+                        if (wigglyFrames != null) {
+                            drawImage(
+                                image = wigglyFrames[wigglyFrame.intValue],
+                                topLeft = Offset(-pad, -vPad),
+                                colorFilter = frontTintState.value
+                            )
+                        } else {
+                            drawPath(frontPath, activePalette.primary, style = outlineStroke)
+                        }
                     }
                 }
         )
@@ -1547,6 +1634,13 @@ fun BottomLavenderClouds(
     val theme = LocalLauncherTheme.current
     val palette = theme.palette
     val drift = currentCloudDriftPx()
+    val wigglyCloudsEnabled by PreferencesManager.isWigglyCloudsEnabled.collectAsState()
+    val wigglyFrame = currentWigglyCloudFrame(wigglyCloudsEnabled)
+    val paletteState = rememberUpdatedState(palette)
+    val backTint = remember(palette.outline) { ColorFilter.tint(palette.outline) }
+    val backTintState = rememberUpdatedState(backTint)
+    val frontTint = remember(palette.primary) { ColorFilter.tint(palette.primary) }
+    val frontTintState = rememberUpdatedState(frontTint)
 
     Box(
         modifier = modifier
@@ -1576,9 +1670,42 @@ fun BottomLavenderClouds(
                         lineTo(w + pad, h)
                         close()
                     }
+                    val wigglyStrokePx = 2.dp.toPx()
+                    val vPad = wigglyCloudVerticalPad(wigglyStrokePx)
+                    val wigglyFrames = if (wigglyCloudsEnabled && w > 0f && h > 0f) {
+                        val rimPath = android.graphics.Path().apply {
+                            moveTo(-pad, h - 30f * d)
+                            lineTo(0f, h - 30f * d)
+                            cubicTo(w * 0.06f, h - 58f * d, w * 0.17f, h - 60f * d, w * 0.24f, h - 40f * d)
+                            cubicTo(w * 0.31f, h - 64f * d, w * 0.44f, h - 66f * d, w * 0.51f, h - 44f * d)
+                            cubicTo(w * 0.58f, h - 62f * d, w * 0.71f, h - 64f * d, w * 0.77f, h - 42f * d)
+                            cubicTo(w * 0.84f, h - 58f * d, w * 0.95f, h - 57f * d, w, h - 28f * d)
+                            lineTo(w + pad, h - 28f * d)
+                        }
+                        bakeWigglyCloudFrames(
+                            rimPath = rimPath,
+                            widthPx = w,
+                            heightPx = h,
+                            padPx = pad,
+                            verticalPadPx = vPad,
+                            strokeWidthPx = wigglyStrokePx,
+                            seed = WIGGLY_CLOUD_BOTTOM_BACK_SEED
+                        )
+                    } else {
+                        null
+                    }
                     onDrawBehind {
-                        drawPath(backPath, palette.cloudMid)
-                        drawPath(backPath, palette.outline, style = outlineStroke)
+                        val activePalette = paletteState.value
+                        drawPath(backPath, activePalette.cloudMid)
+                        if (wigglyFrames != null) {
+                            drawImage(
+                                image = wigglyFrames[wigglyFrame.intValue],
+                                topLeft = Offset(-pad, -vPad),
+                                colorFilter = backTintState.value
+                            )
+                        } else {
+                            drawPath(backPath, activePalette.outline, style = outlineStroke)
+                        }
                     }
                 }
         )
@@ -1607,21 +1734,143 @@ fun BottomLavenderClouds(
                         lineTo(w + pad, h)
                         close()
                     }
+                    val wigglyStrokePx = 2.dp.toPx()
+                    val vPad = wigglyCloudVerticalPad(wigglyStrokePx)
+                    val wigglyFrames = if (wigglyCloudsEnabled && w > 0f && h > 0f) {
+                        val rimPath = android.graphics.Path().apply {
+                            moveTo(-pad, h - 20f * d)
+                            lineTo(0f, h - 20f * d)
+                            cubicTo(w * 0.05f, h - 42f * d, w * 0.13f, h - 44f * d, w * 0.19f, h - 26f * d)
+                            cubicTo(w * 0.25f, h - 48f * d, w * 0.37f, h - 50f * d, w * 0.43f, h - 30f * d)
+                            cubicTo(w * 0.50f, h - 46f * d, w * 0.61f, h - 48f * d, w * 0.67f, h - 32f * d)
+                            cubicTo(w * 0.73f, h - 50f * d, w * 0.86f, h - 48f * d, w * 0.92f, h - 30f * d)
+                            cubicTo(w * 0.97f, h - 38f * d, w * 0.99f, h - 36f * d, w, h - 20f * d)
+                            lineTo(w + pad, h - 20f * d)
+                        }
+                        bakeWigglyCloudFrames(
+                            rimPath = rimPath,
+                            widthPx = w,
+                            heightPx = h,
+                            padPx = pad,
+                            verticalPadPx = vPad,
+                            strokeWidthPx = wigglyStrokePx,
+                            seed = WIGGLY_CLOUD_BOTTOM_FRONT_SEED
+                        )
+                    } else {
+                        null
+                    }
                     onDrawBehind {
-                        drawPath(frontPath, palette.cloudFront)
-                        drawPath(frontPath, palette.primary, style = outlineStroke)
+                        val activePalette = paletteState.value
+                        drawPath(frontPath, activePalette.cloudFront)
+                        if (wigglyFrames != null) {
+                            drawImage(
+                                image = wigglyFrames[wigglyFrame.intValue],
+                                topLeft = Offset(-pad, -vPad),
+                                colorFilter = frontTintState.value
+                            )
+                        } else {
+                            drawPath(frontPath, activePalette.primary, style = outlineStroke)
+                        }
                     }
                 }
         )
     }
 }
 
+internal const val WIGGLY_CLOUD_FRAMES = 3
+internal const val WIGGLY_CLOUD_STEP_MS = 250L
+private const val WIGGLY_CLOUD_STEP_PX = 8f
+private const val WIGGLY_CLOUD_JITTER_PX = 0.9f
+private const val WIGGLY_CLOUD_TOP_BACK_SEED = 11
+private const val WIGGLY_CLOUD_TOP_FRONT_SEED = 17
+private const val WIGGLY_CLOUD_BOTTOM_BACK_SEED = 53
+private const val WIGGLY_CLOUD_BOTTOM_FRONT_SEED = 73
+
+internal fun wigglyCloudVerticalPad(strokeWidthPx: Float): Float =
+    ceil(strokeWidthPx * 0.5f + WIGGLY_CLOUD_JITTER_PX + 1f)
+
+/**
+ * Pre-bakes 3 anti-alias-off `ALPHA_8` frames of an open cloud rim path (with horizontal
+ * [padPx] overhang and [verticalPadPx] margin so the rim stays unclipped and locked to its
+ * cloud fill across ±[CLOUD_DRIFT_PX] drift).
+ */
+private fun bakeWigglyCloudFrames(
+    rimPath: android.graphics.Path,
+    widthPx: Float,
+    heightPx: Float,
+    padPx: Float,
+    verticalPadPx: Float,
+    strokeWidthPx: Float,
+    seed: Int
+): List<ImageBitmap> {
+    val bmpWidth = ceil(widthPx + padPx * 2f).toInt().coerceAtLeast(1)
+    val bmpHeight = ceil(heightPx + verticalPadPx * 2f).toInt().coerceAtLeast(1)
+    val paint = android.graphics.Paint().apply {
+        isAntiAlias = false
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = strokeWidthPx
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    return List(WIGGLY_CLOUD_FRAMES) { i ->
+        val bmp = android.graphics.Bitmap.createBitmap(
+            bmpWidth,
+            bmpHeight,
+            android.graphics.Bitmap.Config.ALPHA_8
+        )
+        val wobbled = wobblePath(
+            source = rimPath,
+            random = Random(wigglyFrameSeed(seed, i)),
+            step = WIGGLY_CLOUD_STEP_PX,
+            jitter = WIGGLY_CLOUD_JITTER_PX
+        )
+        android.graphics.Canvas(bmp).apply {
+            translate(padPx, verticalPadPx)
+            drawPath(wobbled, paint)
+        }
+        bmp.asImageBitmap()
+    }
+}
+
+val LocalWigglyCloudFrame = compositionLocalOf<IntState?> { null }
+
+/**
+ * Shared 4 Hz (`250 ms`) 3-frame clock for wiggly cloud outlines, gated on
+ * [Lifecycle.State.STARTED]. Does not start a coroutine when [enabled] is false or on ~1 GB
+ * devices (locks to static frame `0` on 1 GB devices when enabled).
+ */
+@Composable
+fun rememberLiveWigglyCloudFrame(enabled: Boolean): IntState {
+    val context = LocalContext.current
+    val isOneGbClassDevice = remember(context) { MascotSpriteStore.isStaticFramesOnly(context) }
+    val frame = remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(enabled, isOneGbClassDevice, lifecycleOwner) {
+        if (!shouldRunWigglyTicker(enabled = enabled, isOneGbClassDevice = isOneGbClassDevice)) {
+            frame.intValue = 0
+            return@LaunchedEffect
+        }
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(WIGGLY_CLOUD_STEP_MS)
+                withFrameNanos { }
+                frame.intValue = nextWigglyFrame(frame.intValue, WIGGLY_CLOUD_FRAMES)
+            }
+        }
+    }
+    return frame
+}
+
+@Composable
+private fun currentWigglyCloudFrame(enabled: Boolean): IntState =
+    LocalWigglyCloudFrame.current ?: rememberLiveWigglyCloudFrame(enabled)
+
 private const val CLOUD_DRIFT_PX = 4f
 private const val CLOUD_DRIFT_PERIOD_MS = 4000L
 private const val CLOUD_DRIFT_STEP_MS = 250L
 
-/** Path overhang past each screen edge: the drift plus the outline stroke width. */
-private fun cloudDriftOverhang(density: Float): Float = CLOUD_DRIFT_PX + 2f * density
+/** Path overhang past each screen edge: the drift plus the outline stroke width, integer-aligned. */
+internal fun cloudDriftOverhang(density: Float): Float = ceil(CLOUD_DRIFT_PX + 2f * density)
 
 val LocalCloudDriftPx = compositionLocalOf<State<Int>?> { null }
 

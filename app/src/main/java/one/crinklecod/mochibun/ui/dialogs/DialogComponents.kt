@@ -54,8 +54,10 @@ import one.crinklecod.mochibun.ui.components.softGlowFocus
 import one.crinklecod.mochibun.ui.theme.ActiveTheme
 import one.crinklecod.mochibun.ui.theme.ColorContrast
 import one.crinklecod.mochibun.ui.theme.LocalLauncherTheme
+import one.crinklecod.mochibun.ui.theme.accentDeep
 import one.crinklecod.mochibun.ui.theme.destructiveBgColor
 import one.crinklecod.mochibun.ui.theme.destructiveColor
+import one.crinklecod.mochibun.ui.theme.focusedContainerColor
 import one.crinklecod.mochibun.ui.theme.selectedContainerColor
 import one.crinklecod.mochibun.ui.theme.surface
 import one.crinklecod.mochibun.ui.theme.unfocusedCardBgColor
@@ -241,19 +243,16 @@ fun KawaiiDialogItem(
     onClick: () -> Unit
 ) {
     val theme = LocalLauncherTheme.current
-    val shape = RoundedCornerShape(12.dp)
+    val cornerRadius = 12.dp
+    val shape = RoundedCornerShape(cornerRadius)
+    val selected = isFocused && enabled
     val bg = when {
         !enabled -> Color.Transparent
         isFocused && isDestructive -> destructiveBgColor
-        isFocused -> theme.selectedContainerColor
+        isFocused -> theme.focusedContainerColor
         else -> Color.Transparent
     }
-    val borderColor = when {
-        !enabled -> Color.Transparent
-        isFocused && isDestructive -> destructiveColor
-        isFocused -> theme.appActionColor
-        else -> Color.Transparent
-    }
+    val outlineColor = if (isDestructive) destructiveColor else theme.accentDeep
     val textColor = when {
         !enabled -> theme.fgTextColor.copy(alpha = 0.38f)
         isDestructive -> destructiveColor
@@ -264,14 +263,15 @@ fun KawaiiDialogItem(
     Row(
         modifier = modifier
             .graphicsLayer { clip = false }
-            .softGlowFocus(isSelected = isFocused && enabled, cornerRadius = 12.dp)
+            .softGlowFocus(
+                isSelected = selected,
+                cornerRadius = cornerRadius,
+                borderColor = outlineColor,
+                containerTint = Color.Transparent,
+                showOuterGlow = false
+            )
             .clip(shape)
             .background(bg, shape)
-            .border(
-                width = if (isFocused && enabled) 1.5.dp else 0.dp,
-                color = borderColor,
-                shape = shape
-            )
             .then(
                 if (enabled) {
                     Modifier.clickable { onClick() }

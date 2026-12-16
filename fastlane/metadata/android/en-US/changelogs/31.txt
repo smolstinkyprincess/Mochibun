@@ -1,0 +1,5 @@
+Mochibun v2.11.0 ♡
+- WigglyPaint Outlines: Added 3-frame animated pixel-crayon D-pad selection outlines plus togglable 4 Hz wiggly cloud trims under Appearance.
+- Cleaner Dialog & Pill Focus: Paired flat pastel fills with crisp pixel outlines on dialogs and Home/modal pills.
+- T9 & WebView Fixes: Fixed fast # space rollover drops and WebView restartInput races.
+- Lighter Background Footprint: Evicts idle sprites, wallpaper bitmaps, and IME caches on UI_HIDDEN.

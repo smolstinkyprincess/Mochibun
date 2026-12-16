@@ -23,7 +23,7 @@ Lovingly tuned for the **ALT Mive Style Folder (AT-M120)**.
 ## ✨ Features
 
 ### Everyday
-- **Made for real buttons**: Everything works with the d-pad, and a soft pastel glow shows what's selected so you never lose your place.
+- **Made for real buttons**: Everything works with the d-pad, and a WigglyPaint-style animated pixel-crayon outline (paired with a soft pastel glow) highlights what's selected so you never lose your place.
 - **Keitai keyboard**: A system-wide multi-tap & predictive T9 keypad keyboard in a little floating pill. Tap a number to cycle its letters, hold for the digit, tap `*` for mode (`abc` / `T9` / `123`), hold `*` for case, `#` for space. It hops out of the way of what you're typing in.
 - **Kaomoji wheel**: Long-press `#` in any app to pop up a wheel of text faces and paste one into your chat `( ˶ˆᗜˆ˵ ) ♡`
 - **Scrapbook widgets page**: Your widget page is a little freeform scrapbook now! Press `*` (or hold `OK`) for Arrange Mode, then use the d-pad to move, resize, and layer cards so they overlap like a collage. Dress each card up with washi tape, polaroid corner tape, a puffy bow/heart, or 16 pixel Purikura corner stamps, and scatter standalone or custom puffy die-cut stickers anywhere on the canvas. There's a ruled **Sticky Note** card synced with Quick Memo, a **MiniDisc** Now Playing deck that shows up when music plays, candy-block System Monitor bars, 3 collage presets, and 2 slots to save your own layouts. Third-party widgets work too ♡
@@ -37,7 +37,7 @@ Lovingly tuned for the **ALT Mive Style Folder (AT-M120)**.
 - **Offline & private**: No internet permission, no camera permission, no telemetry (verified on the merged release manifest in CI). See [`PRIVACY.md`](PRIVACY.md) for every declared permission and optional helper.
 
 ### Make it yours
-- **5 pastel themes**: *Sakura Dream*, *Lavender Mist*, *Minty Matcha*, *Milky Peach*, and *Midnight Mochi* for night owls 🌙. Switch live, or write your own in simple YAML.
+- **5 pastel themes & Wiggly Cloud Outlines**: *Sakura Dream*, *Lavender Mist*, *Minty Matcha*, *Milky Peach*, and *Midnight Mochi* for night owls 🌙. Switch live or write your own in YAML, and toggle slow hand-drawn **Wiggly Cloud Outlines** for the top and bottom lavender cloud trims under *Settings > Appearance > Typography & Borders*.
 - **7+ keypad sound profiles**: Generated on-device so the app stays tiny—*Kawaii Pop*, *Retro Keitai*, *8-Bit Chiptune*, *Cyber Pager*, *Tactile Thock*, *Water Drop*, or *Muted* for library mode—plus custom `.ogg` sound packs loaded from `.mochibundle` themes!
 - **Sticker-tray folders & 1-bit keitai icons**: Folders open as a cozy sticker tray sitting atop the clouds with a ribbon bow, scattered charms (or a tidy 3×2 grid) with a gentle tilt nudge, and crisp 1-bit Docomo pixel icons throughout the Settings Hub.
 - **All-in-one `.mochibundle` theme packs**: Back up pinned apps, folders, and settings to `.json`, or pack your palette, greeting, custom font (`font.ttf`/`font.otf`), keypad sound pack (`sounds/<cue>.ogg`), wallpaper, custom cursor, 9-slice card border, and 8-row `mascot_atlas.png` + dialogue into a `.mochibundle` file to swap with friends.

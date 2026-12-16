@@ -124,7 +124,8 @@ internal enum class AppearanceTypographyBordersRowId(val id: String) {
     RESET_SYSTEM_FONT("reset_system_font"),
     BORDER_STYLE("border_style"),
     PICK_BORDER("pick_border"),
-    RESET_BORDER("reset_border")
+    RESET_BORDER("reset_border"),
+    WIGGLY_CLOUDS("wiggly_clouds")
 }
 
 internal enum class AppearanceGreetingTickerRowId(val id: String) {
@@ -171,6 +172,7 @@ internal fun appearanceTypographyBordersRows(
     add(AppearanceTypographyBordersRowId.BORDER_STYLE)
     add(AppearanceTypographyBordersRowId.PICK_BORDER)
     if (hasCustomBorder) add(AppearanceTypographyBordersRowId.RESET_BORDER)
+    add(AppearanceTypographyBordersRowId.WIGGLY_CLOUDS)
 }
 
 internal fun appearanceTypographyBordersRowIds(
@@ -829,6 +831,7 @@ internal fun AppearanceTypographyBordersSettingsScreen(
     val activeBorderStyle by CustomCardBorderManager.activeBorderStyle.collectAsState()
     val customBorderSource by CustomCardBorderManager.source.collectAsState()
     val hasCustomBorder = customBorderSource is CustomCardBorderSource.Custom
+    val isWigglyCloudsEnabled by PreferencesManager.isWigglyCloudsEnabled.collectAsState()
 
     val rows = remember(hasBundleFont, showRootOptions, isSystemFontInstalled, hasCustomBorder) {
         appearanceTypographyBordersRows(
@@ -897,7 +900,8 @@ internal fun AppearanceTypographyBordersSettingsScreen(
         AppearanceTypographyBordersRowId.RESET_SYSTEM_FONT -> 0
         AppearanceTypographyBordersRowId.BORDER_STYLE,
         AppearanceTypographyBordersRowId.PICK_BORDER,
-        AppearanceTypographyBordersRowId.RESET_BORDER -> 1
+        AppearanceTypographyBordersRowId.RESET_BORDER,
+        AppearanceTypographyBordersRowId.WIGGLY_CLOUDS -> 1
         null -> 0
     }
 
@@ -996,6 +1000,10 @@ internal fun AppearanceTypographyBordersSettingsScreen(
                 CustomCardBorderManager.resetCustomBorder(context)
                 focusedIndex = rows.indexOf(AppearanceTypographyBordersRowId.PICK_BORDER).coerceAtLeast(0)
                 Toast.makeText(context, "♡ Custom card border reset", Toast.LENGTH_SHORT).show()
+            }
+            AppearanceTypographyBordersRowId.WIGGLY_CLOUDS -> {
+                SoundEffectManager.play(context, SoundEffect.SELECT)
+                PreferencesManager.setWigglyCloudsEnabled(context, !isWigglyCloudsEnabled)
             }
         }
     }
@@ -1193,6 +1201,15 @@ internal fun AppearanceTypographyBordersSettingsScreen(
                             onClick = { activateRow(AppearanceTypographyBordersRowId.RESET_BORDER) }
                         )
                     }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SettingsToggleRow(
+                        title = "Wiggly Cloud Outlines",
+                        subtitle = "Slow 4 Hz hand-drawn pixel rim on top & bottom clouds",
+                        checked = isWigglyCloudsEnabled,
+                        isFocused = isRowFocused(AppearanceTypographyBordersRowId.WIGGLY_CLOUDS),
+                        jumpNumber = jumpNumber(AppearanceTypographyBordersRowId.WIGGLY_CLOUDS),
+                        onCheckedChange = { PreferencesManager.setWigglyCloudsEnabled(context, it) }
+                    )
                 }
             }
         }
