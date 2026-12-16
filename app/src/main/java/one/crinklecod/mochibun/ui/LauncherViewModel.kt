@@ -409,25 +409,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private var drawerReleasedForMemory = false
+    private var wallpaperReleasedForMemory = false
 
     /**
-     * TRIM_MEMORY_COMPLETE: the launcher is in the background and next in line for the low-memory
-     * killer. Keeps the home favorites (served from [earlyFavoriteApps], the same path a cold start
-     * uses) and drops the rest of the drawer. [restoreAfterMemoryRelease] reloads it on return.
+     * Releases background-only launcher memory when hidden or under pressure:
+     * - Keeps home favorites (served from [earlyFavoriteApps], the same path a cold start uses)
+     *   and drops the rest of the drawer + non-favorite icon bitmaps.
+     * - Releases the decoded custom [wallpaperBitmap] while keeping [wallpaperUri] so
+     *   [restoreAfterMemoryRelease] reloads both lazily on [MainActivity.onStart].
      */
     fun releaseDrawerForMemory() {
-        if (apps.isEmpty()) return
-        val keep = favoriteApps
-        earlyFavoriteApps = keep
-        apps = emptyList()
-        IconPackManager.retainOnly(keep.mapTo(HashSet()) { it.componentKey })
-        drawerReleasedForMemory = true
+        if (apps.isNotEmpty()) {
+            val keep = favoriteApps
+            earlyFavoriteApps = keep
+            apps = emptyList()
+            IconPackManager.retainOnly(keep.mapTo(HashSet()) { it.componentKey })
+            drawerReleasedForMemory = true
+        }
+        wallpaperLoadJob?.cancel()
+        wallpaperLoadJob = null
+        if (wallpaperBitmap != null) {
+            wallpaperBitmap = null
+            wallpaperReleasedForMemory = true
+        }
     }
 
     fun restoreAfterMemoryRelease() {
-        if (!drawerReleasedForMemory) return
-        drawerReleasedForMemory = false
-        loadApps()
+        if (drawerReleasedForMemory) {
+            drawerReleasedForMemory = false
+            loadApps()
+        }
+        if (wallpaperReleasedForMemory) {
+            wallpaperReleasedForMemory = false
+            val uri = wallpaperUri
+            if (wallpaperBitmap == null && uri != null) {
+                loadWallpaper(uri)
+            }
+        }
     }
 
     // ── Reordering Favorites ──────────────────────────────────────────────────
@@ -582,12 +600,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private var wallpaperLoadJob: Job? = null
 
     fun setWallpaper(uri: Uri?) {
+        wallpaperReleasedForMemory = false
         wallpaperUri = uri
         PreferencesManager.setWallpaperUri(context, uri?.toString())
         loadWallpaper(uri)
     }
 
     fun resetWallpaper() {
+        wallpaperReleasedForMemory = false
         wallpaperLoadJob?.cancel()
         wallpaperLoadJob = null
         wallpaperUri = null
@@ -603,6 +623,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         favoriteItemKeys = loadedKeys
         favoritePackages = loadedKeys.filterNot { it.startsWith("folder:") }.map { it.removePrefix("app:") }
 
+        wallpaperReleasedForMemory = false
         val uri = PreferencesManager.getWallpaperUri(context)?.let(Uri::parse)
         wallpaperUri = uri
         if (uri != null) {

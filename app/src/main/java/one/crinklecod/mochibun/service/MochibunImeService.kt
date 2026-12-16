@@ -57,6 +57,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import one.crinklecod.mochibun.core.haptic.HapticManager
 import one.crinklecod.mochibun.core.sound.SoundEffect
 import one.crinklecod.mochibun.core.sound.SoundEffectManager
+import one.crinklecod.mochibun.core.system.shouldReleaseImeIdleMemory
 import one.crinklecod.mochibun.data.ime.LearnedEpochAction
 import one.crinklecod.mochibun.data.ime.LearnedWordExtractor
 import one.crinklecod.mochibun.data.ime.T9DictionaryEngine
@@ -102,6 +103,7 @@ class MochibunImeService : InputMethodService() {
     private val predictiveInput = PredictiveInput()
     private val dictionaryEngine: T9DictionaryEngine get() = sharedDictionaryEngine
     private val owner = ServiceLifecycleOwner()
+    private var imeComposeView: ComposeView? = null
 
     // Keys whose DOWN this IME consumed: their repeats and UP are swallowed too
     private val consumedDown = BooleanArray(KEYCODE_TABLE_SIZE)
@@ -177,6 +179,7 @@ class MochibunImeService : InputMethodService() {
     private val pillIdleFadeRunnable = Runnable {
         if (!manualSelection) pillAlpha = PILL_IDLE_ALPHA
     }
+    private val idleMemoryReleaseRunnable = Runnable { releaseIdleMemory() }
 
     // A TYPE_NULL editor (terminal) that asked for the keyboard: it gets multi-tap like any field
     private var nullEditorEngaged = false
@@ -225,18 +228,40 @@ class MochibunImeService : InputMethodService() {
         ClipboardRingRepository.register(this)
     }
 
-    @Suppress("DEPRECATION")
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        val shouldReleaseT9 = !isInputViewShown && (
-            level >= TRIM_MEMORY_BACKGROUND ||
-                level == TRIM_MEMORY_RUNNING_CRITICAL
-            )
-        if (shouldReleaseT9 && (dictionaryEngine.ready || requestedDictId != null)) {
+    private fun releaseIdleMemory() {
+        if (isInputViewShown) return
+        if (dictionaryEngine.ready || requestedDictId != null) {
             flushLearnedWordsIfDirty()
             dictionaryEngine.releaseForMemory()
             requestedDictId = null
             engineReadyState = false
+        }
+        val view = imeComposeView
+        if (view != null && view.hasComposition) {
+            view.disposeComposition()
+        }
+    }
+
+    private fun ensureImeComposition() {
+        val view = imeComposeView ?: return
+        if (!view.hasComposition) {
+            if (view.isAttachedToWindow) {
+                view.createComposition()
+            } else {
+                view.post {
+                    if (view.isAttachedToWindow && !view.hasComposition && isInputViewShown) {
+                        view.createComposition()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (shouldReleaseImeIdleMemory(level, inputViewShown = isInputViewShown)) {
+            handler.removeCallbacks(idleMemoryReleaseRunnable)
+            releaseIdleMemory()
         }
     }
 
@@ -247,6 +272,8 @@ class MochibunImeService : InputMethodService() {
         handler.removeCallbacks(pillIdleFadeRunnable)
         handler.removeCallbacks(idleCommitRunnable)
         handler.removeCallbacks(poundHoldRunnable)
+        handler.removeCallbacks(idleMemoryReleaseRunnable)
+        imeComposeView = null
         kaomojiWheelState = null
         moveAnimator?.cancel()
         moveAnimator = null
@@ -337,6 +364,7 @@ class MochibunImeService : InputMethodService() {
         window?.window?.let { applyFloatingWindowStyle(it) }
         refreshTheme()
         return ComposeView(this).apply {
+            imeComposeView = this
             attachOwners(this)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             clipChildren = false
@@ -432,7 +460,9 @@ class MochibunImeService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        handler.removeCallbacks(idleMemoryReleaseRunnable)
         owner.resume()
+        ensureImeComposition()
         refreshTheme()
         cancelHold()
         handler.removeCallbacks(poundHoldRunnable)
@@ -514,6 +544,8 @@ class MochibunImeService : InputMethodService() {
         flushLearnedWordsIfDirty()
         InputArbiter.updateInputActive(this, false)
         owner.pause()
+        handler.removeCallbacks(idleMemoryReleaseRunnable)
+        handler.postDelayed(idleMemoryReleaseRunnable, IDLE_MEMORY_RELEASE_DELAY_MS)
         super.onFinishInputView(finishingInput)
     }
 
@@ -1344,6 +1376,7 @@ class MochibunImeService : InputMethodService() {
         const val KEYCODE_TABLE_SIZE = 512
 
         const val PILL_IDLE_TIMEOUT_MS = 1_500L
+        const val IDLE_MEMORY_RELEASE_DELAY_MS = 45_000L
         const val POUND_HOLD_MS = 400L
         const val PILL_IDLE_ALPHA = 0.35f
         const val PILL_MOVE_DURATION_MS = 220L

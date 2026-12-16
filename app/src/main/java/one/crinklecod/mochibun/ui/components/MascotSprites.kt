@@ -10,22 +10,29 @@ import android.os.Build
 import android.util.Log
 import androidx.collection.LruCache
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.FileInputStream
 import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -222,6 +229,9 @@ object MascotSpriteStore {
     private val _dialogue = MutableStateFlow<BundleMascotDialogue?>(null)
     val dialogue: StateFlow<BundleMascotDialogue?> = _dialogue.asStateFlow()
 
+    private val _trimVersion = MutableStateFlow(0)
+    internal val trimVersion: StateFlow<Int> = _trimVersion.asStateFlow()
+
     private val loadLock = Mutex()
 
     @Volatile
@@ -278,7 +288,7 @@ object MascotSpriteStore {
         }
     }
 
-    /** Drops cached mascot bitmaps under critical memory pressure; reloads on next draw. */
+    /** Drops cached mascot bitmaps under background memory pressure; reloads on return to STARTED. */
     fun clearCache() {
         cached = null
         synchronized(rowCache) {
@@ -286,6 +296,7 @@ object MascotSpriteStore {
             cachedRowSource = null
         }
         validatedCustomSource = null
+        _trimVersion.update { it + 1 }
     }
 
     private fun rowIndexFor(source: MascotSpriteSource, slot: MascotAnimSlot): Int {
@@ -502,15 +513,46 @@ internal fun decodeImageBounds(file: File): Pair<Int, Int>? {
     return if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
 }
 
+@Composable
+private fun rememberIsLifecycleStarted(): Boolean {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isStarted = true
+                Lifecycle.Event.ON_STOP -> isStarted = false
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return isStarted
+}
+
 /** Decodes only the requested [slot]'s row strip (2-row LRU shared app-wide). */
 @Composable
 fun rememberMascotRow(slot: MascotAnimSlot): MascotRowStrip? {
-    val context = LocalContext.current
+    val appContext = LocalContext.current.applicationContext
     val source by MascotSpriteStore.source.collectAsState()
-    val initial = remember(source, slot) { MascotSpriteStore.cachedRow(source, slot) }
-    val strip by produceState(initial, source, slot) {
-        value = MascotSpriteStore.cachedRow(source, slot)
-            ?: MascotSpriteStore.loadRow(context.applicationContext, source, slot)
+    val trimVersion by MascotSpriteStore.trimVersion.collectAsState()
+    val isStarted = rememberIsLifecycleStarted()
+    var strip by remember(source, slot) {
+        mutableStateOf(MascotSpriteStore.cachedRow(source, slot))
+    }
+    LaunchedEffect(source, slot, trimVersion, isStarted) {
+        val cached = MascotSpriteStore.cachedRow(source, slot)
+        if (cached != null) {
+            strip = cached
+        } else if (!isStarted) {
+            // Drop composition reference while stopped so trimmed sprite bitmaps can be reclaimed.
+            strip = null
+        } else {
+            strip = MascotSpriteStore.loadRow(appContext, source, slot)
+        }
     }
     return strip
 }
@@ -518,10 +560,22 @@ fun rememberMascotRow(slot: MascotAnimSlot): MascotRowStrip? {
 /** The active mascot atlas, shared app-wide. Null only until the first decode finishes. */
 @Composable
 fun rememberMascotAtlas(): MascotAtlas? {
-    val context = LocalContext.current
+    val appContext = LocalContext.current.applicationContext
     val source by MascotSpriteStore.source.collectAsState()
-    val atlas by produceState(MascotSpriteStore.cachedAtlas(source), source) {
-        value = MascotSpriteStore.load(context.applicationContext, source)
+    val trimVersion by MascotSpriteStore.trimVersion.collectAsState()
+    val isStarted = rememberIsLifecycleStarted()
+    var atlas by remember(source) {
+        mutableStateOf(MascotSpriteStore.cachedAtlas(source))
+    }
+    LaunchedEffect(source, trimVersion, isStarted) {
+        val cached = MascotSpriteStore.cachedAtlas(source)
+        if (cached != null) {
+            atlas = cached
+        } else if (!isStarted) {
+            atlas = null
+        } else {
+            atlas = MascotSpriteStore.load(appContext, source)
+        }
     }
     return atlas
 }

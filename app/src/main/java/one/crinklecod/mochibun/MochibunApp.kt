@@ -106,7 +106,8 @@ class MochibunApp : Application() {
         }
     }
 
-    // Process-wide caches. The drawer list and stopped ComposeView tree are released by MainActivity.
+    // Process-wide caches. The drawer list, wallpaper bitmap, and stopped ComposeView tree are
+    // released by MainActivity.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         val tier = memoryTrimTier(level, launcherVisible = one.crinklecod.mochibun.ui.MainActivity.isForeground)
@@ -120,8 +121,6 @@ class MochibunApp : Application() {
             J2meGameRepository.clearCache()
             clearDialogBitmapCaches()
             CustomCardBorderManager.clearCache()
-        }
-        if (tier >= MemoryTrimTier.RELEASE_DRAWER) {
             MascotSpriteStore.clearCache()
             MediaSessionTracker.clearArtworkCache()
             clearWallpaperOverlayCache()

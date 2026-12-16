@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -47,10 +49,27 @@ class MainActivity : ComponentActivity() {
     // Hosts the Widgets page's app widgets; listens only while this activity is started
     private val widgetHost by lazy { MochibunWidgetHost.get(this) }
 
-    // Root ComposeView for stopped-state composition disposal under critical background memory pressure
+    // Root ComposeView for stopped-state composition disposal while backgrounded in other apps
     private var rootComposeView: androidx.compose.ui.platform.ComposeView? = null
     private var isActivityStopped = false
     private var compositionDisposed = false
+    // True while waiting for an ActivityResult / permission dialog launched from Compose so we
+    // never dispose rootComposeView and unregister rememberLauncherForActivityResult callbacks.
+    private var awaitingActivityResult = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val deferredStoppedDisposalRunnable = Runnable {
+        disposeStoppedCompositionIfSafe(allowWhenModalOpen = false)
+    }
+
+    private fun disposeStoppedCompositionIfSafe(allowWhenModalOpen: Boolean) {
+        if (!isActivityStopped || compositionDisposed || awaitingActivityResult) return
+        if (!allowWhenModalOpen && isLauncherModalOpen) return
+        val view = rootComposeView
+        if (view != null && view.hasComposition) {
+            view.disposeComposition()
+            compositionDisposed = true
+        }
+    }
 
     // Coalesced IO jobs for resume/focus IPCs so onResume/onWindowFocusChanged stay off main-thread Binder I/O
     private var clipboardSyncJob: Job? = null
@@ -235,6 +254,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStopped = false
+        mainHandler.removeCallbacks(deferredStoppedDisposalRunnable)
         if (compositionDisposed) {
             compositionDisposed = false
             val view = rootComposeView
@@ -259,15 +279,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val launcherVisible = isForeground
-        if (memoryTrimTier(level, launcherVisible) == MemoryTrimTier.RELEASE_DRAWER) {
-            launcherViewModel.releaseDrawerForMemory()
-            if (isActivityStopped && !compositionDisposed) {
-                val view = rootComposeView
-                if (view != null && view.hasComposition) {
-                    view.disposeComposition()
-                    compositionDisposed = true
-                }
+        val tier = memoryTrimTier(level, launcherVisible = isForeground)
+        if (tier >= MemoryTrimTier.UI_HIDDEN) {
+            val isCritical = tier >= MemoryTrimTier.RELEASE_DRAWER
+            if (isCritical || (!isLauncherModalOpen && !awaitingActivityResult)) {
+                launcherViewModel.releaseDrawerForMemory()
+            }
+            if (isCritical) {
+                mainHandler.removeCallbacks(deferredStoppedDisposalRunnable)
+                disposeStoppedCompositionIfSafe(allowWhenModalOpen = true)
+            } else if (isActivityStopped && !compositionDisposed && !isLauncherModalOpen && !awaitingActivityResult) {
+                mainHandler.removeCallbacks(deferredStoppedDisposalRunnable)
+                mainHandler.postDelayed(deferredStoppedDisposalRunnable, STOPPED_DISPOSAL_DELAY_MS)
             }
         }
     }
@@ -278,8 +301,39 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        awaitingActivityResult = true
+        mainHandler.removeCallbacks(deferredStoppedDisposalRunnable)
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun startIntentSenderForResult(
+        intent: android.content.IntentSender,
+        requestCode: Int,
+        fillInIntent: Intent?,
+        flagsMask: Int,
+        flagsValues: Int,
+        extraFlags: Int,
+        options: Bundle?
+    ) {
+        awaitingActivityResult = true
+        mainHandler.removeCallbacks(deferredStoppedDisposalRunnable)
+        super.startIntentSenderForResult(
+            intent,
+            requestCode,
+            fillInIntent,
+            flagsMask,
+            flagsValues,
+            extraFlags,
+            options
+        )
+    }
+
     override fun onResume() {
         super.onResume()
+        awaitingActivityResult = false
         isForeground = true
         isActivityResumed = true
         isKeyguardLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
@@ -318,6 +372,7 @@ class MainActivity : ComponentActivity() {
         var isLauncherModalOpen = false
 
         private const val WAKE_SETTLE_MS = 1000L
+        private const val STOPPED_DISPOSAL_DELAY_MS = 5_000L
 
         @Volatile
         private var activeInstance: java.lang.ref.WeakReference<MainActivity>? = null
@@ -386,6 +441,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(deferredStoppedDisposalRunnable)
         if (activeInstance?.get() === this) activeInstance = null
         // Drop the host's references to widget views, which hold this activity
         widgetHost.releaseViews(this)

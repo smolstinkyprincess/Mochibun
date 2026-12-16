@@ -3,6 +3,7 @@ package one.crinklecod.mochibun
 import android.content.ComponentCallbacks2
 import one.crinklecod.mochibun.core.system.MemoryTrimTier
 import one.crinklecod.mochibun.core.system.memoryTrimTier
+import one.crinklecod.mochibun.core.system.shouldReleaseImeIdleMemory
 import one.crinklecod.mochibun.core.util.isFullyOpaque
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,7 +38,7 @@ class MemoryTrimPolicyTest {
     @Test
     fun criticalReleasesTheDrawerOnlyWhenTheLauncherIsHidden() {
         // A process kept up by its IME / foreground service rarely sees background levels;
-        // RUNNING_CRITICAL while hidden is its real signal to release the drawer and stopped tree.
+        // RUNNING_CRITICAL while hidden is its real signal for immediate stopped-tree disposal.
         assertEquals(MemoryTrimTier.RELEASE_DRAWER,
             memoryTrimTier(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, launcherVisible = false))
         assertEquals(MemoryTrimTier.PICKER,
@@ -53,6 +54,22 @@ class MemoryTrimPolicyTest {
         assertTrue(MemoryTrimTier.PICKER < MemoryTrimTier.UI_HIDDEN)
         assertTrue(MemoryTrimTier.UI_HIDDEN < MemoryTrimTier.BACKGROUND)
         assertTrue(MemoryTrimTier.BACKGROUND < MemoryTrimTier.RELEASE_DRAWER)
+    }
+
+    @Test
+    fun imeIdleReleaseTriggersOnUiHiddenAndRunningLowOnlyWhenHidden() {
+        assertFalse(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE, inputViewShown = false))
+        assertTrue(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, inputViewShown = false))
+        assertTrue(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, inputViewShown = false))
+        assertTrue(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, inputViewShown = false))
+        assertTrue(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND, inputViewShown = false))
+        assertTrue(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE, inputViewShown = false))
+
+        // Never drop T9 dictionary or IME composition while actively typing.
+        assertFalse(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, inputViewShown = true))
+        assertFalse(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, inputViewShown = true))
+        assertFalse(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, inputViewShown = true))
+        assertFalse(shouldReleaseImeIdleMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE, inputViewShown = true))
     }
 
     @Test
